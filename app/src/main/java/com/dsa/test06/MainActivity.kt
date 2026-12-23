@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -15,11 +16,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import org.json.JSONArray
@@ -32,440 +30,298 @@ import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
-private lateinit var adapter: PurchaseAdapter
-private val purchases = mutableListOf<Purchase>()
-private var rate = 1350.0
-private var query = ""
-private var sortMode = "pickup"
+    private var purchases: MutableList<Purchase> = mutableListOf()
+    private lateinit var adapter: PurchaseAdapter
+    private var sortMode = 0 // 0 수령일, 1 구매일, 2 금액
+    private var query = ""
 
-private lateinit var totalUsd: TextView
-private lateinit var totalKrw: TextView
-private lateinit var rateText: TextView
-private lateinit var storeCards: LinearLayout
-private lateinit var emptyText: TextView
-private lateinit var recycler: RecyclerView
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val arr = JSONArray()
+                purchases.forEach { arr.put(it.toJson()) }
+                contentResolver.openOutputStream(uri)?.use { it.write(arr.toString().toByteArray()) }
+                toast("내보내기 완료")
+            } catch (e: Exception) {
+                toast("내보내기 실패")
+            }
+        }
+    }
 
-private val exportLauncher = registerForActivityResult(
-ActivityResultContracts.CreateDocument("application/json")
-) { uri ->
-if (uri != null) {
-try {
-val arr = JSONArray()
-purchases.forEach { arr.put(it.toJson()) }
-contentResolver.openOutputStream(uri)?.use { it.write(arr.toString().toByteArray()) }
-Toast.makeText(this, "내보내기 완료", Toast.LENGTH_SHORT).show()
-} catch (e: Exception) {
-Toast.makeText(this, "내보내기 실패: ${e.message}", Toast.LENGTH_SHORT).show()
-}
-}
-}
+    private val importLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                val arr = JSONArray(text)
+                val loaded = MutableList(arr.length()) { Purchase.fromJson(arr.getJSONObject(it)) }
+                purchases = loaded
+                saveAndRefresh()
+                toast("가져오기 완료: " + loaded.size + "건")
+            } catch (e: Exception) {
+                toast("가져오기 실패")
+            }
+        }
+    }
 
-private val importLauncher = registerForActivityResult(
-ActivityResultContracts.OpenDocument()
-) { uri ->
-if (uri != null) {
-try {
-val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-val arr = JSONArray(text)
-val loaded = MutableList(arr.length()) { Purchase.fromJson(arr.getJSONObject(it)) }
-purchases.clear()
-purchases.addAll(loaded)
-PurchaseStore.save(this, purchases)
-refresh()
-Toast.makeText(this, "가져오기 완료 ({loaded.size}건)", Toast.LENGTH_SHORT).show() } catch (e: Exception) { Toast.makeText(this, "가져오기 실패: {e.message}", Toast.LENGTH_SHORT).show()
-}
-}
-}
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
 
-override fun onCreate(savedInstanceState: Bundle?) {
-super.onCreate(savedInstanceState)
-setContentView(R.layout.activity_main)
+        val toolbar = findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
+        toolbar.inflateMenu(R.menu.main_menu)
+        toolbar.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_phones -> { showPhones(); true }
+                R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
+                R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
+                R.id.action_update -> { checkUpdate(); true }
+                else -> false
+            }
+        }
 
-val root = findViewById<View>(R.id.rootLayout)
-ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-val bars = insets.getInsets(
-WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
-)
-view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-insets
-}
+        purchases = PurchaseStore.load(this)
 
-purchases.addAll(PurchaseStore.load(this))
-rate = getSharedPreferences("prefs", MODE_PRIVATE).getFloat("rate", 1350f).toDouble()
+        adapter = PurchaseAdapter(
+            onClick = { showEditDialog(it) },
+            onLongClick = { confirmDelete(it) }
+        )
+        val recycler = findViewById<RecyclerView>(R.id.recycler)
+        recycler.layoutManager = LinearLayoutManager(this)
+        recycler.adapter = adapter
 
-totalUsd = findViewById(R.id.totalUsd)
-totalKrw = findViewById(R.id.totalKrw)
-rateText = findViewById(R.id.rateText)
-storeCards = findViewById(R.id.storeCards)
-emptyText = findViewById(R.id.emptyText)
-recycler = findViewById(R.id.recycler)
+        findViewById<FloatingActionButton>(R.id.fab).setOnClickListener {
+            showEditDialog(null)
+        }
 
-adapter = PurchaseAdapter { p -> showEditDialog(p) }
-recycler.layoutManager = LinearLayoutManager(this)
-recycler.adapter = adapter
+        findViewById<EditText>(R.id.searchInput).addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                query = s?.toString()?.trim()?.lowercase() ?: ""
+                refresh()
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
 
-val search = findViewById<EditText>(R.id.searchInput)
-search.addTextChangedListener(object : TextWatcher {
-override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-query = s?.toString() ?: ""
-refresh()
-}
-override fun afterTextChanged(s: Editable?) {}
-})
+        findViewById<ChipGroup>(R.id.sortGroup).setOnCheckedStateChangeListener { _, ids ->
+            sortMode = when (ids.firstOrNull()) {
+                R.id.chipPurchase -> 1
+                R.id.chipAmount -> 2
+                else -> 0
+            }
+            refresh()
+        }
 
-val sortGroup = findViewById<ChipGroup>(R.id.sortGroup)
-sortGroup.setOnCheckedStateChangeListener { _, checkedIds ->
-val id = checkedIds.firstOrNull() ?: R.id.chipPickup
-sortMode = when (id) {
-R.id.chipPurchase -> "purchase"
-R.id.chipAmount -> "amount"
-else -> "pickup"
-}
-refresh()
-}
+        RateRepo.fetch { refresh() }
+        refresh()
+    }
 
-findViewById<FloatingActionButton>(R.id.fab).setOnClickListener { showEditDialog(null) }
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
-toolbar.title = "면세점 수령 관리"
-val m = toolbar.menu
-m.add(0, 1, 0, "면세점 고객센터")
-m.add(0, 2, 1, "JSON 내보내기")
-m.add(0, 3, 2, "JSON 가져오기")
-m.add(0, 4, 3, "업데이트 확인")
-toolbar.setOnMenuItemClickListener { item ->
-when (item.itemId) {
-1 -> { showPhones(); true }
-2 -> { exportLauncher.launch("dutyfree_purchases.json"); true }
-3 -> { importLauncher.launch(arrayOf("application/json", "*/*")); true }
-4 -> { checkUpdate(); true }
-else -> false
-}
-}
+    private fun saveAndRefresh() {
+        PurchaseStore.save(this, purchases)
+        refresh()
+    }
 
-RateRepo.fetch { r ->
-rate = r
-getSharedPreferences("prefs", MODE_PRIVATE).edit().putFloat("rate", r.toFloat()).apply()
-refresh()
-}
+    private fun filteredSorted(): List<Purchase> {
+        val list = purchases.filter { p ->
+            query.isEmpty() || listOf(p.name, p.store, p.orderNo, p.flightNo)
+                .any { it.lowercase().contains(query) }
+        }
+        val today = LocalDate.now().toString()
+        return when (sortMode) {
+            1 -> list.sortedByDescending { it.purchaseDate }
+            2 -> list.sortedByDescending { it.priceUsd }
+            else -> list.sortedWith(compareBy(
+                { if (it.pickupDate == today) 0 else if (it.pickupDate >= today) 1 else 2 },
+                { it.pickupDate }
+            ))
+        }
+    }
 
-refresh()
-}
+    private fun refresh() {
+        val rate = RateRepo.rate
+        val totalUsd = purchases.sumOf { it.priceUsd }
+        val totalKrw = purchases.sumOf { if (it.priceKrw > 0) it.priceKrw else it.priceUsd * rate }
+        findViewById<TextView>(R.id.totalUsd).text =
+            "USD " + NumberFormat.getNumberInstance(Locale.US).format(totalUsd)
+        findViewById<TextView>(R.id.totalKrw).text =
+            "₩ " + NumberFormat.getNumberInstance(Locale.KOREA).format(totalKrw.toLong())
+        findViewById<TextView>(R.id.rateText).text =
+            "1 USD = " + NumberFormat.getNumberInstance(Locale.KOREA).format(rate.toLong()) + " KRW"
 
-private fun refresh() {
-val q = query.trim().lowercase()
-val filtered = purchases.filter { p ->
-q.isEmpty() ||
-p.name.lowercase().contains(q) ||
-p.store.lowercase().contains(q) ||
-p.orderNo.lowercase().contains(q) ||
-p.flightNo.lowercase().contains(q)
-}
-val useGroup = sortMode == "pickup"
-val sorted = when (sortMode) {
-"purchase" -> filtered.sortedByDescending { it.purchaseDate.ifBlank { "0000-00-00" } }
-"amount" -> filtered.sortedByDescending { it.priceUsd }
-else -> filtered
-}
-adapter.submit(sorted, useGroup)
-emptyText.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
-updateSummary()
-}
+        val cards = findViewById<LinearLayout>(R.id.storeCards)
+        cards.removeAllViews()
+        purchases.groupBy { it.store.ifBlank { "미정" } }
+            .entries.sortedByDescending { e -> e.value.sumOf { it.priceUsd } }
+            .forEach { (store, items) ->
+                val card = LayoutInflater.from(this).inflate(R.layout.item_summary_card, cards, false)
+                card.findViewById<TextView>(R.id.cardStore).text = store
+                card.findViewById<TextView>(R.id.cardAmount).text =
+                    "USD " + NumberFormat.getNumberInstance(Locale.US).format(items.sumOf { it.priceUsd })
+                card.findViewById<TextView>(R.id.cardCount).text = items.size.toString() + "건"
+                cards.addView(card)
+            }
 
-private fun updateSummary() {
-val totalU = purchases.sumOf { it.priceUsd }
-val totalK = purchases.sumOf { it.priceKrw }
-totalUsd.text = "USD " + NumberFormat.getNumberInstance(Locale.US).format(totalU)
-totalKrw.text = "₩ " + NumberFormat.getNumberInstance(Locale.KOREA).format(totalK.toLong())
-rateText.text = "1 USD = ${NumberFormat.getNumberInstance(Locale.KOREA).format(rate.toLong())} KRW"
+        val sorted = filteredSorted()
+        val rows = mutableListOf<Row>()
+        if (sortMode == 0) {
+            sorted.groupBy { it.pickupDate.ifBlank { "수령일 미정" } }
+                .forEach { (date, items) ->
+                    rows.add(Row.Header(date + " · " + items.size + "건"))
+                    items.forEach { rows.add(Row.Item(it)) }
+                }
+        } else {
+            sorted.forEach { rows.add(Row.Item(it)) }
+        }
+        adapter.submit(rows)
+        findViewById<TextView>(R.id.emptyText).visibility =
+            if (sorted.isEmpty()) View.VISIBLE else View.GONE
+    }
 
-storeCards.removeAllViews()
-val byStore = purchases.groupBy { it.store.ifBlank { "기타" } }
-byStore.forEach { (store, items) ->
-val v = layoutInflater.inflate(R.layout.item_summary_card, storeCards, false)
-v.findViewById<TextView>(R.id.cardStore).text = store
-val sumU = items.sumOf { it.priceUsd }
-v.findViewById<TextView>(R.id.cardAmount).text =
-"USD " + NumberFormat.getNumberInstance(Locale.US).format(sumU)
-v.findViewById<TextView>(R.id.cardCount).text = "${items.size}건"
-storeCards.addView(v)
-}
-}
+    private fun showEditDialog(existing: Purchase?) {
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_edit_purchase, null)
+        val editName = view.findViewById<EditText>(R.id.editName)
+        val editStore = view.findViewById<EditText>(R.id.editStore)
+        val editOrder = view.findViewById<EditText>(R.id.editOrder)
+        val editQty = view.findViewById<EditText>(R.id.editQty)
+        val editUsd = view.findViewById<EditText>(R.id.editUsd)
+        val editKrw = view.findViewById<EditText>(R.id.editKrw)
+        val editPickup = view.findViewById<EditText>(R.id.editPickup)
+        val editPurchase = view.findViewById<EditText>(R.id.editPurchase)
+        val editFlight = view.findViewById<EditText>(R.id.editFlight)
+        val editLocation = view.findViewById<EditText>(R.id.editLocation)
+        val editMemo = view.findViewById<EditText>(R.id.editMemo)
 
-private fun showEditDialog(existing: Purchase?) {
-val view = layoutInflater.inflate(R.layout.dialog_edit_purchase, null)
-val nameEt = view.findViewById<EditText>(R.id.editName)
-val storeEt = view.findViewById<EditText>(R.id.editStore)
-val orderEt = view.findViewById<EditText>(R.id.editOrder)
-val qtyEt = view.findViewById<EditText>(R.id.editQty)
-val usdEt = view.findViewById<EditText>(R.id.editUsd)
-val krwEt = view.findViewById<EditText>(R.id.editKrw)
-val pickupEt = view.findViewById<EditText>(R.id.editPickup)
-val flightEt = view.findViewById<EditText>(R.id.editFlight)
-val locEt = view.findViewById<EditText>(R.id.editLocation)
-val memoEt = view.findViewById<EditText>(R.id.editMemo)
-val purchaseEt = view.findViewById<EditText>(R.id.editPurchase)
-val pickupBtn = view.findViewById<Button>(R.id.btnPickup)
-val purchaseBtn = view.findViewById<Button>(R.id.btnPurchase)
+        if (existing != null) {
+            editName.setText(existing.name)
+            editStore.setText(existing.store)
+            editOrder.setText(existing.orderNo)
+            editQty.setText(existing.quantity.toString())
+            editUsd.setText(if (existing.priceUsd > 0) existing.priceUsd.toString() else "")
+            editKrw.setText(if (existing.priceKrw > 0) existing.priceKrw.toLong().toString() else "")
+            editPickup.setText(existing.pickupDate)
+            editPurchase.setText(existing.purchaseDate)
+            editFlight.setText(existing.flightNo)
+            editLocation.setText(existing.location)
+            editMemo.setText(existing.memo)
+        } else {
+            editQty.setText("1")
+            editPurchase.setText(LocalDate.now().toString())
+        }
 
-if (existing != null) {
-nameEt.setText(existing.name)
-storeEt.setText(existing.store)
-orderEt.setText(existing.orderNo)
-qtyEt.setText(existing.quantity.toString())
-usdEt.setText(existing.priceUsd.toString())
-krwEt.setText(existing.priceKrw.toLong().toString())
-pickupEt.setText(existing.pickupDate)
-flightEt.setText(existing.flightNo)
-locEt.setText(existing.location)
-memoEt.setText(existing.memo)
-purchaseEt.setText(existing.purchaseDate)
-} else {
-qtyEt.setText("1")
-purchaseEt.setText(LocalDate.now().toString())
-}
+        view.findViewById<Button>(R.id.btnPickup).setOnClickListener { pickDate(editPickup) }
+        view.findViewById<Button>(R.id.btnPurchase).setOnClickListener { pickDate(editPurchase) }
 
-usdEt.addTextChangedListener(object : TextWatcher {
-override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-val u = s?.toString()?.toDoubleOrNull()
-if (u != null) krwEt.setText((u * rate).toInt().toString())
-}
-override fun afterTextChanged(s: Editable?) {}
-})
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "구매 추가" else "구매 수정")
+            .setView(view)
+            .setPositiveButton("저장") { _, _ ->
+                val usd = editUsd.text.toString().toDoubleOrNull() ?: 0.0
+                var krw = editKrw.text.toString().toDoubleOrNull() ?: 0.0
+                if (krw == 0.0 && usd > 0) krw = usd * RateRepo.rate
+                val p = existing ?: Purchase(id = UUID.randomUUID().toString())
+                p.name = editName.text.toString().trim()
+                p.store = editStore.text.toString().trim()
+                p.orderNo = editOrder.text.toString().trim()
+                p.quantity = editQty.text.toString().toIntOrNull() ?: 1
+                p.priceUsd = usd
+                p.priceKrw = krw
+                p.pickupDate = editPickup.text.toString().trim()
+                p.purchaseDate = editPurchase.text.toString().trim()
+                p.flightNo = editFlight.text.toString().trim()
+                p.location = editLocation.text.toString().trim()
+                p.memo = editMemo.text.toString().trim()
+                if (existing == null) purchases.add(p)
+                saveAndRefresh()
+            }
+            .setNegativeButton("취소", null)
+        if (existing != null) {
+            builder.setNeutralButton("삭제") { _, _ ->
+                purchases.remove(existing)
+                saveAndRefresh()
+            }
+        }
+        builder.show()
+    }
 
-pickupBtn.setOnClickListener { pickDate(pickupEt) }
-purchaseBtn.setOnClickListener { pickDate(purchaseEt) }
+    private fun pickDate(target: EditText) {
+        val cur = try {
+            LocalDate.parse(target.text.toString().trim())
+        } catch (e: Exception) {
+            LocalDate.now()
+        }
+        DatePickerDialog(this, { _, y, m, d ->
+            target.setText(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
+        }, cur.year, cur.monthValue - 1, cur.dayOfMonth).show()
+    }
 
-val builder = AlertDialog.Builder(this)
-.setTitle(if (existing == null) "구매 추가" else "구매 편집")
-.setView(view)
-.setPositiveButton("저장", null)
-.setNegativeButton("취소", null)
-if (existing != null) builder.setNeutralButton("삭제", null)
+    private fun confirmDelete(p: Purchase) {
+        AlertDialog.Builder(this)
+            .setTitle("삭제")
+            .setMessage(p.name.ifBlank { "(이름 없음)" } + " 항목을 삭제할까요?")
+            .setPositiveButton("삭제") { _, _ ->
+                purchases.remove(p)
+                saveAndRefresh()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
 
-val dialog = builder.create()
-dialog.show()
+    private fun showPhones() {
+        val stores = listOf(
+            "롯데면세점" to "1688-3000",
+            "신라면세점" to "1688-1110",
+            "신세계면세점" to "1661-8778",
+            "현대면세점" to "1811-6688"
+        )
+        val names = stores.map { it.first + "  " + it.second }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("면세점 고객센터")
+            .setItems(names) { _, i ->
+                val num = stores[i].second.replace("-", "")
+                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + num)))
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
 
-dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-val name = nameEt.text.toString().trim()
-if (name.isEmpty()) {
-Toast.makeText(this, "상품명을 입력하세요", Toast.LENGTH_SHORT).show()
-return@setOnClickListener
-}
-val p = existing ?: Purchase(id = UUID.randomUUID().toString())
-p.name = name
-p.store = storeEt.text.toString().trim()
-p.orderNo = orderEt.text.toString().trim()
-p.quantity = qtyEt.text.toString().toIntOrNull() ?: 1
-p.priceUsd = usdEt.text.toString().toDoubleOrNull() ?: 0.0
-p.priceKrw = krwEt.text.toString().toDoubleOrNull() ?: (p.priceUsd * rate)
-p.pickupDate = pickupEt.text.toString().trim()
-p.flightNo = flightEt.text.toString().trim()
-p.location = locEt.text.toString().trim()
-p.memo = memoEt.text.toString().trim()
-p.purchaseDate = purchaseEt.text.toString().trim()
-if (existing == null) purchases.add(p)
-PurchaseStore.save(this, purchases)
-refresh()
-dialog.dismiss()
-}
-
-if (existing != null) {
-dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-AlertDialog.Builder(this)
-.setTitle("삭제")
-.setMessage("이 구매 항목을 삭제할까요?")
-.setPositiveButton("삭제") { _, _ ->
-purchases.remove(existing)
-PurchaseStore.save(this, purchases)
-refresh()
-dialog.dismiss()
-}
-.setNegativeButton("취소", null)
-.show()
-}
-}
-}
-
-private fun pickDate(et: EditText) {
-val cur = try {
-LocalDate.parse(et.text.toString())
-} catch (e: Exception) {
-LocalDate.now()
-}
-DatePickerDialog(
-this,
-{ _, y, m, d ->
-et.setText(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
-},
-cur.year, cur.monthValue - 1, cur.dayOfMonth
-).show()
-}
-
-private fun showPhones() {
-val stores = listOf(
-"롯데면세점" to "1688-3000",
-"신라면세점" to "1688-1110",
-"신세계면세점" to "1661-8778",
-"현대면세점" to "1811-6688"
-)
-val names = stores.map { "
-𝑖
-𝑡
-.
-𝑓
-𝑖
-𝑟
-𝑠
-𝑡
-it.first{it.second}" }.toTypedArray()
-AlertDialog.Builder(this)
-.setTitle("면세점 고객센터")
-.setItems(names) { _, i ->
-val num = stores[i].second.replace("-", "")
-startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num")))
-}
-.setNegativeButton("닫기", null)
-.show()
-}
-
-private fun checkUpdate() {
-Toast.makeText(this, "업데이트 확인 중...", Toast.LENGTH_SHORT).show()
-Thread {
-var remote: String? = null
-try {
-val url = URL("https://raw.githubusercontent.com/mdkdw1-ui/test06/main/app/build.gradle.kts")
-val conn = url.openConnection() as HttpURLConnection
-conn.connectTimeout = 8000
-conn.readTimeout = 8000
-val text = conn.inputStream.bufferedReader().use { it.readText() }
-remote = Regex("versionName\s*=\s*"([^"]+)"").find(text)?.groupValues?.get(1)
-} catch (e: Exception) {
-// 실패 처리
-}
-val current = try {
-packageManager.getPackageInfo(packageName, 0).versionName
-} catch (e: Exception) {
-"?"
-}
-runOnUiThread {
-when {
-remote == null ->
-Toast.makeText(this, "업데이트 확인 실패 (네트워크 오류)", Toast.LENGTH_SHORT).show()
-remote == current ->
-AlertDialog.Builder(this).setTitle("업데이트")
-.setMessage("최신 버전입니다. (v
-𝑐
-𝑢
-𝑟
-𝑟
-𝑒
-𝑛
-𝑡
-)
-"
-)
-.
-𝑠
-𝑒
-𝑡
-𝑃
-𝑜
-𝑠
-𝑖
-𝑡
-𝑖
-𝑣
-𝑒
-𝐵
-𝑢
-𝑡
-𝑡
-𝑜
-𝑛
-(
-"
-확인
-"
-,
-𝑛
-𝑢
-𝑙
-𝑙
-)
-.
-𝑠
-ℎ
-𝑜
-𝑤
-(
-)
-𝑒
-𝑙
-𝑠
-𝑒
-−
->
-𝐴
-𝑙
-𝑒
-𝑟
-𝑡
-𝐷
-𝑖
-𝑎
-𝑙
-𝑜
-𝑔
-.
-𝐵
-𝑢
-𝑖
-𝑙
-𝑑
-𝑒
-𝑟
-(
-𝑡
-ℎ
-𝑖
-𝑠
-)
-.
-𝑠
-𝑒
-𝑡
-𝑇
-𝑖
-𝑡
-𝑙
-𝑒
-(
-"
-업데이트
-"
-)
-.
-𝑠
-𝑒
-𝑡
-𝑀
-𝑒
-𝑠
-𝑠
-𝑎
-𝑔
-𝑒
-(
-"
-새버전
-𝑣
-current)").setPositiveButton("확인",null).show()else−>AlertDialog.Builder(this).setTitle("업데이트").setMessage("새버전vremote 이(가) 있습니다.\n현재 v$current")
-.setPositiveButton("확인", null).show()
-}
-}
-}.start()
-}
+    private fun checkUpdate() {
+        toast("업데이트 확인 중...")
+        Thread {
+            var remote: String? = null
+            try {
+                val url = URL("https://raw.githubusercontent.com/mdkdw1-ui/test06/main/app/build.gradle.kts")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                remote = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+            } catch (e: Exception) {
+                // 실패 처리
+            }
+            val current = try {
+                packageManager.getPackageInfo(packageName, 0).versionName
+            } catch (e: Exception) {
+                "?"
+            }
+            runOnUiThread {
+                when {
+                    remote == null ->
+                        toast("업데이트 확인 실패 (네트워크 오류)")
+                    remote == current ->
+                        AlertDialog.Builder(this).setTitle("업데이트")
+                            .setMessage("최신 버전입니다. (v" + current + ")")
+                            .setPositiveButton("확인", null).show()
+                    else ->
+                        AlertDialog.Builder(this).setTitle("업데이트")
+                            .setMessage("새 버전 v" + remote + " 이 있습니다. (현재 v" + current + ")")
+                            .setPositiveButton("확인", null).show()
+                }
+            }
+        }.start()
+    }
 }
