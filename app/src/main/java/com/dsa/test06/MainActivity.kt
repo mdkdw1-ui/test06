@@ -138,17 +138,121 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showLoginChoice() {
+        // 전체 보기 중이면 누구 계정으로 로그인할지 먼저 고른다 (사람별 세션 분리)
+        if (selectedPerson == "전체") {
+            AlertDialog.Builder(this).setTitle("누구 계정으로 로그인할까요?")
+                .setItems(profiles.toTypedArray()) { _, i ->
+                    selectedPerson = profiles[i]; Profiles.setSelected(this, selectedPerson)
+                    buildPersonChips(); refresh(); showStoreChoice()
+                }.setNegativeButton("취소", null).show()
+        } else showStoreChoice()
+    }
+
+    private fun showStoreChoice() {
+        val person = currentPerson()
+        val profile = Profiles.profileForName(this, person)
         val stores = listOf(
             "롯데면세점" to "https://kor.lottedfs.com",
             "신라면세점" to "https://www.shilladfs.com",
             "신세계면세점" to "https://www.ssgdfs.com",
             "현대면세점" to "https://www.hddfs.com"
         )
-        AlertDialog.Builder(this).setTitle("면세점 로그인해서 가져오기")
-            .setItems(stores.map { it.first }.toTypedArray()) { _, i ->
+        val labels = stores.map {
+            it.first + if (PersonSessions.hasSession(this, profile.id, it.first)) "  (로그인 저장됨)" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle(person + " 님 면세점 로그인해서 가져오기")
+            .setItems(labels) { _, i ->
                 startActivity(Intent(this, StoreLoginActivity::class.java)
-                    .putExtra("store", stores[i].first).putExtra("url", stores[i].second))
+                    .putExtra("store", stores[i].first).putExtra("url", stores[i].second)
+                    .putExtra("person", person).putExtra("personId", profile.id))
             }.setNegativeButton("취소", null).show()
+    }
+
+    /** 인원 수 선택 + 각 사람 이름 입력·변경 + 추가/삭제 */
+    private fun showPeopleSettings() {
+        val working = Profiles.loadProfiles(this).toMutableList()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8)
+        }
+        val countLabel = TextView(this).apply { textSize = 16f }
+        val rowsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val inputs = mutableListOf<Pair<Profile, EditText>>()
+
+        fun rebuildRows() {
+            rowsBox.removeAllViews(); inputs.clear()
+            countLabel.text = "인원 수: " + working.size + "명"
+            working.forEachIndexed { idx, profile ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val input = EditText(this).apply {
+                    setText(profile.name); hint = "이름"; layoutParams =
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                inputs.add(profile to input)
+                val del = Button(this).apply {
+                    text = "삭제"; isEnabled = working.size > 1
+                    setOnClickListener {
+                        // 입력 중인 이름 먼저 반영
+                        inputs.forEach { (pr, et) -> pr.name = et.text.toString().trim().ifBlank { pr.name } }
+                        working.removeAt(idx); rebuildRows()
+                    }
+                }
+                row.addView(input); row.addView(del); rowsBox.addView(row)
+            }
+        }
+        val countRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val minus = Button(this).apply {
+            text = "-"; setOnClickListener {
+                if (working.size > 1) {
+                    inputs.forEach { (pr, et) -> pr.name = et.text.toString().trim().ifBlank { pr.name } }
+                    working.removeAt(working.lastIndex); rebuildRows()
+                }
+            }
+        }
+        val plus = Button(this).apply {
+            text = "+"; setOnClickListener {
+                if (working.size < 8) {
+                    inputs.forEach { (pr, et) -> pr.name = et.text.toString().trim().ifBlank { pr.name } }
+                    working.add(Profiles.newProfile("사람 " + (working.size + 1))); rebuildRows()
+                }
+            }
+        }
+        countRow.addView(countLabel); countRow.addView(minus); countRow.addView(plus)
+        container.addView(countRow); container.addView(rowsBox)
+        rebuildRows()
+
+        AlertDialog.Builder(this).setTitle("인원·이름 설정").setView(container)
+            .setPositiveButton("저장") { _, _ ->
+                inputs.forEach { (pr, et) -> pr.name = et.text.toString().trim() }
+                val names = working.map { it.name }
+                when {
+                    names.any { it.isBlank() } -> toast("이름을 모두 입력해 주세요")
+                    names.any { it == "전체" } -> toast("'전체'는 이름으로 쓸 수 없습니다")
+                    names.distinct().size != names.size -> toast("이름이 겹칩니다. 다르게 입력해 주세요")
+                    else -> applyPeopleSettings(working)
+                }
+            }.setNegativeButton("취소", null).show()
+    }
+
+    private fun applyPeopleSettings(working: List<Profile>) {
+        val before = Profiles.loadProfiles(this)
+        val removed = before.filter { old -> working.none { it.id == old.id } }
+        // 이름 변경 반영 (id 기준이라 로그인 세션은 유지)
+        val renamed = before.associate { old ->
+            old.name to (working.firstOrNull { it.id == old.id }?.name ?: old.name)
+        }
+        purchases.forEach { p ->
+            val newName = renamed[p.person]
+            if (newName != null) p.person = newName
+            if (working.none { it.name == p.person }) p.person = working.first().name
+        }
+        removed.forEach { PersonSessions.clearPerson(this, it.id) }
+        Profiles.saveProfiles(this, working)
+        profiles = working.map { it.name }.toMutableList()
+        if (selectedPerson != "전체" && selectedPerson !in profiles) {
+            selectedPerson = profiles.first(); Profiles.setSelected(this, selectedPerson)
+        }
+        saveAndRefresh(); buildPersonChips()
+        toast(profiles.size.toString() + "명으로 설정했습니다")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -161,6 +265,7 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.action_scan -> { showScanChoice(); true }
                 R.id.action_login -> { showLoginChoice(); true }
+                R.id.action_people -> { showPeopleSettings(); true }
                 R.id.action_phones -> { showPhones(); true }
                 R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
@@ -232,6 +337,8 @@ class MainActivity : AppCompatActivity() {
         }
         val add = Chip(this).apply { text = "+ 사람 추가"; setOnClickListener { addPerson() } }
         group.addView(add)
+        val settings = Chip(this).apply { text = "인원·이름 설정"; setOnClickListener { showPeopleSettings() } }
+        group.addView(settings)
     }
 
     private fun addPerson() {

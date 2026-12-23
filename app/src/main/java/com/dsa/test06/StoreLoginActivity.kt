@@ -19,16 +19,21 @@ class StoreLoginActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var storeName = ""
     private var storeUrl = ""
+    private var personId = ""
+    private var personName = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         storeName = intent.getStringExtra("store") ?: ""
         storeUrl = intent.getStringExtra("url") ?: "https://kor.lottedfs.com"
+        personName = intent.getStringExtra("person") ?: Profiles.selected(this)
+        personId = intent.getStringExtra("personId")
+            ?: Profiles.profileForName(this, personName).id
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val guide = TextView(this).apply {
-            text = storeName + " 로그인 후 마이페이지 > 주문내역 화면으로 이동한 뒤 아래 버튼을 누르세요. 로그인 세션은 이 앱 안에만 저장됩니다."
+            text = personName + " 님 계정으로 " + storeName + " 로그인 후 마이페이지 > 주문내역 화면으로 이동한 뒤 아래 버튼을 누르세요. 로그인 세션은 " + personName + " 님 전용으로 분리해 이 앱 안에만 저장됩니다."
             setPadding(32, 24, 32, 16)
         }
         val btn = Button(this).apply {
@@ -44,16 +49,28 @@ class StoreLoginActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
+                PersonSessions.capture(this@StoreLoginActivity, personId, storeName, url)
             }
         }
         root.addView(guide)
         root.addView(btn)
         root.addView(webView, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
-        webView.loadUrl(storeUrl)
+        // 다른 사람 세션이 섞이지 않게 비우고 이 사람 세션만 복원한 뒤 연다
+        PersonSessions.restore(this, personId, storeName) {
+            webView.loadUrl(storeUrl)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (::webView.isInitialized) {
+            PersonSessions.capture(this, personId, storeName, webView.url)
+        }
     }
 
     private fun extract() {
+        PersonSessions.capture(this, personId, storeName, webView.url)
         Toast.makeText(this, "주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
         webView.evaluateJavascript("document.body ? document.body.innerText : ''") { raw ->
             val text = try {
@@ -83,8 +100,7 @@ class StoreLoginActivity : AppCompatActivity() {
             .setMultiChoiceItems(labels, checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("선택 추가") { _, _ ->
                 val add = items.filterIndexed { i, _ -> checked[i] }
-                val person = Profiles.selected(this).let { if (it == "전체") Profiles.load(this).first() else it }
-                add.forEach { it.person = person }
+                add.forEach { it.person = personName }
                 existing.addAll(add)
                 PurchaseStore.save(this, existing)
                 Toast.makeText(this, add.size.toString() + "건 추가했습니다", Toast.LENGTH_SHORT).show()
