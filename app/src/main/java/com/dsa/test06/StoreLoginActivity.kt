@@ -83,6 +83,8 @@ class StoreLoginActivity : AppCompatActivity() {
             .setMultiChoiceItems(labels, checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("선택 추가") { _, _ ->
                 val add = items.filterIndexed { i, _ -> checked[i] }
+                val person = Profiles.selected(this).let { if (it == "전체") Profiles.load(this).first() else it }
+                add.forEach { it.person = person }
                 existing.addAll(add)
                 PurchaseStore.save(this, existing)
                 Toast.makeText(this, add.size.toString() + "건 추가했습니다", Toast.LENGTH_SHORT).show()

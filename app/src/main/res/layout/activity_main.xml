@@ -12,10 +12,15 @@ app:title="면세점 수령 관리" />
 
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingTop="8dp">
 
+<HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
+<com.google.android.material.chip.ChipGroup android:id="@+id/personGroup" android:layout_width="wrap_content" android:layout_height="wrap_content" app:singleSelection="true" />
+</HorizontalScrollView>
+<TextView android:id="@+id/personLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="사람 1 합계" android:textSize="13sp" />
 <TextView android:id="@+id/totalUsd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="USD 0" android:textSize="28sp" android:textStyle="bold" />
 
 <TextView android:id="@+id/totalKrw" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="₩ 0" android:textSize="20sp" />
 
+<TextView android:id="@+id/allTotal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="전체 합계 USD 0" android:textSize="14sp" />
 <TextView android:id="@+id/rateText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1 USD = 1350 KRW" android:textSize="12sp" />
 
 <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:scrollbars="none">

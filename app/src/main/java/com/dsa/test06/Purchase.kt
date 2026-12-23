@@ -14,7 +14,8 @@ var pickupDate: String = "",
 var flightNo: String = "",
 var location: String = "",
 var memo: String = "",
-var purchaseDate: String = ""
+var purchaseDate: String = "",
+var person: String = ""
 ) {
 fun toJson(): JSONObject = JSONObject().apply {
 put("id", id)
@@ -29,6 +30,7 @@ put("flightNo", flightNo)
 put("location", location)
 put("memo", memo)
 put("purchaseDate", purchaseDate)
+put("person", person)
 }
 
 companion object {
@@ -44,7 +46,8 @@ pickupDate = o.optString("pickupDate"),
 flightNo = o.optString("flightNo"),
 location = o.optString("location"),
 memo = o.optString("memo"),
-purchaseDate = o.optString("purchaseDate")
+purchaseDate = o.optString("purchaseDate"),
+person = o.optString("person")
 )
 }
 }

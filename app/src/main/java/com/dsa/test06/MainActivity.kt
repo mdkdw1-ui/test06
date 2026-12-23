@@ -18,6 +18,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import org.json.JSONArray
@@ -39,6 +40,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: PurchaseAdapter
     private var sortMode = 0 // 0 수령일, 1 구매일, 2 금액
     private var query = ""
+    private var profiles: MutableList<String> = mutableListOf()
+    private var selectedPerson = ""
 
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -89,7 +92,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::adapter.isInitialized) { purchases = PurchaseStore.load(this); refresh() }
+        if (::adapter.isInitialized) { profiles = Profiles.load(this); purchases = PurchaseStore.load(this); buildPersonChips(); refresh() }
     }
 
     private fun runOcr(bmp: Bitmap) {
@@ -120,6 +123,7 @@ class MainActivity : AppCompatActivity() {
             .setMultiChoiceItems(labels, checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("선택 추가") { _, _ ->
                 val add = items.filterIndexed { i, _ -> checked[i] }
+                add.forEach { it.person = currentPerson() }
                 purchases.addAll(add); saveAndRefresh()
                 toast(add.size.toString() + "건 추가했습니다")
             }
@@ -165,7 +169,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        profiles = Profiles.load(this)
+        selectedPerson = Profiles.selected(this)
+        if (selectedPerson != "전체" && selectedPerson !in profiles) selectedPerson = profiles[0]
         purchases = PurchaseStore.load(this)
+        var migrated = false
+        purchases.forEach { if (it.person.isBlank()) { it.person = profiles[0]; migrated = true } }
+        if (migrated) PurchaseStore.save(this, purchases)
+        buildPersonChips()
 
         adapter = PurchaseAdapter(
             onClick = { showEditDialog(it) },
@@ -201,6 +212,56 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
+    private fun currentPerson(): String =
+        if (selectedPerson == "전체" || selectedPerson.isBlank()) profiles.firstOrNull() ?: "사람 1" else selectedPerson
+
+    private fun buildPersonChips() {
+        val group = findViewById<ChipGroup>(R.id.personGroup) ?: return
+        group.removeAllViews()
+        val names = listOf("전체") + profiles
+        for (name in names) {
+            val chip = Chip(this).apply {
+                text = name; isCheckable = true; isChecked = name == selectedPerson
+                setOnClickListener {
+                    selectedPerson = name; Profiles.setSelected(this@MainActivity, name)
+                    buildPersonChips(); refresh()
+                }
+                if (name != "전체") setOnLongClickListener { renamePerson(name); true }
+            }
+            group.addView(chip)
+        }
+        val add = Chip(this).apply { text = "+ 사람 추가"; setOnClickListener { addPerson() } }
+        group.addView(add)
+    }
+
+    private fun addPerson() {
+        val input = EditText(this).apply { hint = "이름" }
+        AlertDialog.Builder(this).setTitle("사람 추가").setView(input)
+            .setPositiveButton("추가") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotBlank() && name !in profiles && name != "전체") {
+                    profiles.add(name); Profiles.save(this, profiles)
+                    selectedPerson = name; Profiles.setSelected(this, name)
+                    buildPersonChips(); refresh()
+                }
+            }.setNegativeButton("취소", null).show()
+    }
+
+    private fun renamePerson(old: String) {
+        val input = EditText(this).apply { setText(old) }
+        AlertDialog.Builder(this).setTitle("이름 변경").setView(input)
+            .setPositiveButton("변경") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotBlank() && name != "전체" && (name == old || name !in profiles)) {
+                    profiles = profiles.map { if (it == old) name else it }.toMutableList()
+                    Profiles.save(this, profiles)
+                    purchases.forEach { if (it.person == old) it.person = name }
+                    if (selectedPerson == old) { selectedPerson = name; Profiles.setSelected(this, name) }
+                    saveAndRefresh(); buildPersonChips()
+                }
+            }.setNegativeButton("취소", null).show()
+    }
+
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun saveAndRefresh() {
@@ -209,9 +270,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun filteredSorted(): List<Purchase> {
-        val list = purchases.filter { p ->
+        val list = purchases.filter { p -> (selectedPerson == "전체" || p.person == selectedPerson) && (
             query.isEmpty() || listOf(p.name, p.store, p.orderNo, p.flightNo)
-                .any { it.lowercase().contains(query) }
+                .any { it.lowercase().contains(query) })
         }
         val today = LocalDate.now().toString()
         return when (sortMode) {
@@ -226,8 +287,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         val rate = RateRepo.rate
-        val totalUsd = purchases.sumOf { it.priceUsd }
-        val totalKrw = purchases.sumOf { if (it.priceKrw > 0) it.priceKrw else it.priceUsd * rate }
+        val mine = if (selectedPerson == "전체") purchases else purchases.filter { it.person == selectedPerson }
+        val totalUsd = mine.sumOf { it.priceUsd }
+        val totalKrw = mine.sumOf { if (it.priceKrw > 0) it.priceKrw else it.priceUsd * rate }
+        findViewById<TextView>(R.id.personLabel).text =
+            (if (selectedPerson == "전체") "전체" else selectedPerson) + " 합계 · " + mine.size + "건"
+        val allUsd = purchases.sumOf { it.priceUsd }
+        val perPerson = profiles.joinToString(" · ") { n ->
+            n + " $" + NumberFormat.getNumberInstance(Locale.US).format(purchases.filter { it.person == n }.sumOf { it.priceUsd })
+        }
+        findViewById<TextView>(R.id.allTotal).text =
+            "전체 합계 USD " + NumberFormat.getNumberInstance(Locale.US).format(allUsd) + "  (" + perPerson + ")"
         findViewById<TextView>(R.id.totalUsd).text =
             "USD " + NumberFormat.getNumberInstance(Locale.US).format(totalUsd)
         findViewById<TextView>(R.id.totalKrw).text =
@@ -237,7 +307,7 @@ class MainActivity : AppCompatActivity() {
 
         val cards = findViewById<LinearLayout>(R.id.storeCards)
         cards.removeAllViews()
-        purchases.groupBy { it.store.ifBlank { "미정" } }
+        mine.groupBy { it.store.ifBlank { "미정" } }
             .entries.sortedByDescending { e -> e.value.sumOf { it.priceUsd } }
             .forEach { (store, items) ->
                 val card = LayoutInflater.from(this).inflate(R.layout.item_summary_card, cards, false)
@@ -317,7 +387,7 @@ class MainActivity : AppCompatActivity() {
                 p.flightNo = editFlight.text.toString().trim()
                 p.location = editLocation.text.toString().trim()
                 p.memo = editMemo.text.toString().trim()
-                if (existing == null) purchases.add(p)
+                if (existing == null) { p.person = currentPerson(); purchases.add(p) }
                 saveAndRefresh()
             }
             .setNegativeButton("취소", null)
