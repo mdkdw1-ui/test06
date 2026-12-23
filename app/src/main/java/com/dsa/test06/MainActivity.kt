@@ -129,13 +129,17 @@ findViewById<FloatingActionButton>(R.id.fab).setOnClickListener { showEditDialog
 
 val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
 toolbar.title = "면세점 수령 관리"
-toolbar.inflateMenu(R.menu.main_menu)
+val m = toolbar.menu
+m.add(0, 1, 0, "면세점 고객센터")
+m.add(0, 2, 1, "JSON 내보내기")
+m.add(0, 3, 2, "JSON 가져오기")
+m.add(0, 4, 3, "업데이트 확인")
 toolbar.setOnMenuItemClickListener { item ->
 when (item.itemId) {
-R.id.action_phones -> { showPhones(); true }
-R.id.action_export -> { exportLauncher.launch("dutyfree_purchases.json"); true }
-R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "*/*")); true }
-R.id.action_update -> { checkUpdate(); true }
+1 -> { showPhones(); true }
+2 -> { exportLauncher.launch("dutyfree_purchases.json"); true }
+3 -> { importLauncher.launch(arrayOf("application/json", "*/*")); true }
+4 -> { checkUpdate(); true }
 else -> false
 }
 }
