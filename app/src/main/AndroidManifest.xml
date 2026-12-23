@@ -7,6 +7,6 @@
 <action android:name="android.intent.action.MAIN" />
 <category android:name="android.intent.category.LAUNCHER" />
 </intent-filter>
-</activity>
+</activity><activity android:name=".StoreLoginActivity" android:exported="false" />
 </application>
 </manifest>

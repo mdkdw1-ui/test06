@@ -21,6 +21,11 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import org.json.JSONArray
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.NumberFormat
@@ -67,6 +72,81 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val cameraLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bmp -> if (bmp != null) runOcr(bmp) }
+
+    private val galleryLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                if (bmp != null) runOcr(bmp) else toast("이미지를 열지 못했습니다")
+            } catch (e: Exception) { toast("이미지를 열지 못했습니다") }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::adapter.isInitialized) { purchases = PurchaseStore.load(this); refresh() }
+    }
+
+    private fun runOcr(bmp: Bitmap) {
+        toast("영수증 읽는 중...")
+        val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+        recognizer.process(InputImage.fromBitmap(bmp, 0))
+            .addOnSuccessListener { result ->
+                val items = ImportParser.parse(result.text)
+                if (items.isEmpty()) {
+                    AlertDialog.Builder(this).setTitle("영수증 스캔")
+                        .setMessage("구매 내역을 찾지 못했습니다. 금액($)이 보이게 다시 찍어 주세요.")
+                        .setPositiveButton("확인", null).show()
+                } else showImportSelect(items)
+            }
+            .addOnFailureListener { toast("영수증 인식 실패") }
+    }
+
+    private fun showImportSelect(items: List<Purchase>) {
+        val labels = items.map {
+            val dup = purchases.any { e -> e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name }
+            (if (dup) "[이미 있음] " else "") + it.name + "  $" + it.priceUsd +
+                if (it.store.isNotBlank()) " · " + it.store else ""
+        }.toTypedArray()
+        val checked = BooleanArray(items.size) { i ->
+            purchases.none { e -> e.orderNo.isNotBlank() && e.orderNo == items[i].orderNo && e.name == items[i].name }
+        }
+        AlertDialog.Builder(this).setTitle("추가할 구매 건 선택")
+            .setMultiChoiceItems(labels, checked) { _, i, v -> checked[i] = v }
+            .setPositiveButton("선택 추가") { _, _ ->
+                val add = items.filterIndexed { i, _ -> checked[i] }
+                purchases.addAll(add); saveAndRefresh()
+                toast(add.size.toString() + "건 추가했습니다")
+            }
+            .setNegativeButton("취소", null).show()
+    }
+
+    private fun showScanChoice() {
+        AlertDialog.Builder(this).setTitle("영수증 스캔")
+            .setItems(arrayOf("카메라로 찍기", "갤러리에서 선택")) { _, i ->
+                if (i == 0) cameraLauncher.launch(null) else galleryLauncher.launch("image/*")
+            }.setNegativeButton("취소", null).show()
+    }
+
+    private fun showLoginChoice() {
+        val stores = listOf(
+            "롯데면세점" to "https://kor.lottedfs.com",
+            "신라면세점" to "https://www.shilladfs.com",
+            "신세계면세점" to "https://www.ssgdfs.com",
+            "현대면세점" to "https://www.hddfs.com"
+        )
+        AlertDialog.Builder(this).setTitle("면세점 로그인해서 가져오기")
+            .setItems(stores.map { it.first }.toTypedArray()) { _, i ->
+                startActivity(Intent(this, StoreLoginActivity::class.java)
+                    .putExtra("store", stores[i].first).putExtra("url", stores[i].second))
+            }.setNegativeButton("취소", null).show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -75,6 +155,8 @@ class MainActivity : AppCompatActivity() {
         toolbar.inflateMenu(R.menu.main_menu)
         toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                R.id.action_scan -> { showScanChoice(); true }
+                R.id.action_login -> { showLoginChoice(); true }
                 R.id.action_phones -> { showPhones(); true }
                 R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
