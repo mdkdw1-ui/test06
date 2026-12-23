@@ -53,11 +53,16 @@ object ImportParser {
         return hint
     }
 
-    fun parse(text: String, storeHint: String = "", channelHint: String = ""): List<Purchase> {
+    fun parse(
+        text: String, storeHint: String = "", channelHint: String = "",
+        forceChannel: Boolean = false
+    ): List<Purchase> {
         val full = text.substringAfter("===FULL===", text)
         val store = detectStore(full, storeHint)
         // 웹 주문내역에서 가져온 건은 기본 온라인으로 본다 (호출 쪽 hint)
-        val globalChannel = detectChannel(full, channelHint)
+        // 탭 기준으로 읽은 경우 전체 텍스트의 탭 라벨(온라인/오프라인 동시 표기)에
+        // 끌려가지 않게 탭 구분을 강제한다
+        val globalChannel = if (forceChannel) channelHint else detectChannel(full, channelHint)
         val ctx = Context(
             store = store,
             channel = globalChannel,
@@ -66,7 +71,8 @@ object ImportParser {
                 ?: firstDate(full),
             purchaseDate = labeledDate(full, listOf("주문일", "주문일자", "구매일", "결제일")) ?: "",
             flight = flightRe.find(full)?.groupValues?.get(1) ?: "",
-            location = findLocation(full)
+            location = findLocation(full),
+            forceChannel = forceChannel
         )
 
         if (text.contains("===ITEM===")) {
@@ -86,7 +92,8 @@ object ImportParser {
     private data class Context(
         val store: String, val channel: String, val orderNo: String,
         val pickupDate: String, val purchaseDate: String,
-        val flight: String, val location: String
+        val flight: String, val location: String,
+        val forceChannel: Boolean = false
     )
 
     /** 카드 한 장(또는 주문 한 건) 블록에서 상세 정보를 뽑는다. */
@@ -121,7 +128,7 @@ object ImportParser {
             brand = brand,
             option = findOption(bodyLines, name),
             store = detectStore(body, ctx.store),
-            channel = detectChannel(body, ctx.channel),
+            channel = blockChannel(body, ctx),
             orderNo = findOrderNo(body).ifBlank { ctx.orderNo },
             quantity = findQty(body),
             priceUsd = saleUsd,
@@ -180,7 +187,7 @@ object ImportParser {
                 brand = brand,
                 option = findOption(window, name),
                 store = ctx.store,
-                channel = detectChannel(windowText, ctx.channel),
+                channel = if (ctx.forceChannel) ctx.channel else detectChannel(windowText, ctx.channel),
                 orderNo = findOrderNo(windowText).ifBlank { ctx.orderNo },
                 quantity = findQty(windowText),
                 priceUsd = saleUsd,
@@ -213,6 +220,18 @@ object ImportParser {
             ))
         }
         return emptyList()
+    }
+
+    /**
+     * 탭 강제 구분: 기본은 탭 기준이되, 카드 자체에 반대 구분이 명시된
+     * 경우(예: 온라인 탭 요약 카드의 "오프라인 마이픽")는 그 표기를 따른다.
+     */
+    private fun blockChannel(body: String, ctx: Context): String {
+        if (!ctx.forceChannel) return detectChannel(body, ctx.channel)
+        if (ctx.channel == "온라인" && body.contains("오프라인")) return "오프라인"
+        if (ctx.channel == "오프라인" && body.contains("온라인") &&
+            !body.contains("오프라인")) return "온라인"
+        return ctx.channel
     }
 
     private fun dedupe(items: List<Purchase>): List<Purchase> {

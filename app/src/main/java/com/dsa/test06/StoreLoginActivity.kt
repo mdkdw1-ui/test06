@@ -40,6 +40,13 @@ class StoreLoginActivity : AppCompatActivity() {
     private var lastAutoNavUrl = ""
     private val autoExtractedUrls = mutableSetOf<String>()
     private var autoExtractRetries = 0
+    // 온라인/오프라인 탭을 모두 눌러 각각 읽는 수집 상태
+    private var collecting = false
+    private var collectAuto = true
+    private val tabQueue = ArrayDeque<String>()
+    private val collectedItems = mutableListOf<Purchase>()
+    private var currentTab = ""
+    private var tabsFound = false
 
     // 주문내역으로 가는 링크 후보 (앞쪽일수록 우선)
     private val orderLinkTexts = listOf(
@@ -170,7 +177,11 @@ class StoreLoginActivity : AppCompatActivity() {
         val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
 
         // 이미 주문내역 목록 화면이면 자동으로 읽어온다 (같은 주소는 한 번만)
-        if (hasOrderWord && (urlLooksOrder || text.contains("주문번호")) && hasPrice) {
+        // 온라인 탭이 비어 가격이 없어도 온라인/오프라인 탭이 있으면 수집한다
+        // (오프라인 탭에 실제 구매가 많은 화면)
+        val hasTabs = text.contains("온라인") && text.contains("오프라인")
+        if (hasOrderWord && (urlLooksOrder || text.contains("주문번호")) &&
+            (hasPrice || hasTabs || text.contains("면세품"))) {
             if (url !in autoExtractedUrls) {
                 autoExtractedUrls.add(url)
                 autoExtractRetries = 0
@@ -239,17 +250,78 @@ class StoreLoginActivity : AppCompatActivity() {
         webView.evaluateJavascript(js) { scheduleCheck(1500) }
     }
 
+    /**
+     * 온라인/오프라인 탭을 모두 눌러 각각 읽어 합친다.
+     * 온라인 탭만 먼저 보이는 화면(신세계 등)에서 오프라인 구매를 놓치지 않게 한다.
+     * 탭이 없는 화면은 기존처럼 현재 화면만 읽는다.
+     */
     private fun extract(auto: Boolean) {
-        if (extracting || dialogShowing) return
+        if (extracting || collecting || dialogShowing) return
         extracting = true
+        collecting = true
+        collectAuto = auto
+        collectedItems.clear()
+        tabQueue.clear()
+        tabQueue.addAll(OrderTabs.channels)
+        tabsFound = false
         PersonSessions.capture(this, personId, storeName, webView.url)
-        if (!auto) Toast.makeText(this, "주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
-        // 지연 로딩 목록이 다 그려지게 단계별로 스크롤한 뒤 읽는다
-        scrollStep(auto, 0)
+        if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
+        nextTab()
+    }
+
+    private fun nextTab() {
+        if (isFinishing) { collecting = false; extracting = false; return }
+        if (tabQueue.isEmpty()) {
+            if (!tabsFound && collectedItems.isEmpty()) {
+                // 탭이 없는 화면: 현재 화면을 기존 방식으로 한 번 읽는다
+                currentTab = ""
+                scrollStep(collectAuto, 0)
+            } else {
+                finishCollect()
+            }
+            return
+        }
+        currentTab = tabQueue.removeFirst()
+        setGuide(currentTab + " 주문내역을 확인하는 중...")
+        webView.evaluateJavascript(OrderTabs.clickTabJs(currentTab)) { raw ->
+            if (isFinishing) { collecting = false; extracting = false; return@evaluateJavascript }
+            val found = try {
+                val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                JSONObject(str).optBoolean("found")
+            } catch (e: Exception) { false }
+            if (found) {
+                tabsFound = true
+                // 탭 전환 후 목록이 그려질 시간을 준 뒤 스크롤하며 읽는다
+                handler.postDelayed({ scrollStep(collectAuto, 0) }, 1600)
+            } else {
+                // 이 탭이 없는 화면이면 다음 탭으로 넘어간다
+                handler.postDelayed({ nextTab() }, 300)
+            }
+        }
+    }
+
+    private fun finishCollect() {
+        collecting = false
+        extracting = false
+        if (collectedItems.isEmpty()) {
+            if (collectAuto && autoExtractRetries < 2) {
+                autoExtractRetries++
+                handler.postDelayed({ extract(auto = true) }, 2000)
+            } else if (collectAuto) {
+                setGuide("주문내역 화면에서 면세품을 자동으로 읽지 못했습니다. " +
+                    "목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
+            } else {
+                AlertDialog.Builder(this).setTitle("가져오기")
+                    .setMessage("온라인·오프라인 주문내역에서 구매 내역을 찾지 못했습니다. 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
+                    .setPositiveButton("확인", null).show()
+            }
+            return
+        }
+        showSelect(collectedItems.toList())
     }
 
     private fun scrollStep(auto: Boolean, step: Int) {
-        if (isFinishing) { extracting = false; return }
+        if (isFinishing) { extracting = false; collecting = false; return }
         val fractions = listOf(0.35, 0.7, 1.0, 0.0)
         if (step >= fractions.size) {
             handler.postDelayed({ readPage(auto) }, 500)
@@ -300,8 +372,7 @@ class StoreLoginActivity : AppCompatActivity() {
             "return JSON.stringify({text:full.slice(0,60000),cards:cards});" +
             "}catch(e){return JSON.stringify({text:document.body?document.body.innerText:'',cards:[]});}})()"
         webView.evaluateJavascript(js) { raw ->
-            extracting = false
-            if (isFinishing) return@evaluateJavascript
+            if (isFinishing) { collecting = false; extracting = false; return@evaluateJavascript }
             val json = try {
                 val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
                 JSONObject(str)
@@ -319,23 +390,22 @@ class StoreLoginActivity : AppCompatActivity() {
                 }
             }
             sb.append("===FULL===\n").append(fullText)
-            // 웹 주문내역에서 가져온 건은 온라인 구매로 구분한다
-            val items = ImportParser.parse(sb.toString(), storeName, channelHint = "온라인")
-            if (items.isEmpty()) {
-                if (auto && autoExtractRetries < 2) {
-                    autoExtractRetries++
-                    handler.postDelayed({ extract(auto = true) }, 2000)
-                } else if (auto) {
-                    setGuide("주문내역 화면에서 면세품을 자동으로 읽지 못했습니다. " +
-                        "목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
-                } else {
-                    AlertDialog.Builder(this).setTitle("가져오기")
-                        .setMessage("이 화면에서 구매 내역을 찾지 못했습니다. 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
-                        .setPositiveButton("확인", null).show()
-                }
-                return@evaluateJavascript
+            // 탭을 눌러 읽은 경우 구분은 탭 기준, 탭이 없으면 기존 판정
+            val items = if (currentTab.isNotBlank()) {
+                ImportParser.parse(sb.toString(), storeName,
+                    channelHint = currentTab, forceChannel = true)
+            } else {
+                ImportParser.parse(sb.toString(), storeName, channelHint = "온라인")
             }
-            showSelect(items)
+            OrderTabs.mergeCollected(collectedItems, items)
+            if (currentTab.isBlank()) {
+                // 탭 없는 화면 단일 수집이 끝났다
+                tabQueue.clear()
+                finishCollect()
+            } else {
+                // 빈 탭이어도 다음 탭을 마저 읽는다
+                nextTab()
+            }
         }
     }
 

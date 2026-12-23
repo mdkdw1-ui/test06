@@ -173,6 +173,11 @@ object AutoSync {
         var lastNav = ""
         var extracting = false
         var loginSeen = 0
+        // 온라인/오프라인 탭을 모두 눌러 각각 읽는 수집 상태
+        val tabQueue = ArrayDeque<String>()
+        val collectedItems = mutableListOf<Purchase>()
+        var currentTab = ""
+        var tabsFound = false
         lateinit var web: WebView
         fun finish(result: String, a: Int = 0, u: Int = 0) {
             if (finished) return
@@ -181,19 +186,67 @@ object AutoSync {
             try { web.stopLoading(); web.destroy() } catch (e: Exception) { }
             done(result, a, u)
         }
-        // 한 면세점당 최대 70초
-        handler.postDelayed({ finish(if (loginSeen > 0) "expired" else "timeout") }, 70000)
+        // 한 면세점당 최대 100초 (온라인·오프라인 탭을 모두 읽는다)
+        handler.postDelayed({ finish(if (loginSeen > 0) "expired" else "timeout") }, 100000)
+
+        fun finishCollect() {
+            if (collectedItems.isEmpty()) { finish("empty"); return }
+            val (a, u) = merge(context, profile.name, store, collectedItems.toList())
+            finish("ok", a, u)
+        }
+
+        lateinit var nextTabFn: () -> Unit
+
+        fun readCurrentTab() {
+            scrollStep(web, 0) {
+                readPage(web, store, currentTab) { items ->
+                    OrderTabs.mergeCollected(collectedItems, items)
+                    if (currentTab.isBlank()) {
+                        tabQueue.clear()
+                        finishCollect()
+                    } else {
+                        nextTabFn()
+                    }
+                }
+            }
+        }
+
+        nextTabFn = nextTab@{
+            if (finished) return@nextTab
+            if (tabQueue.isEmpty()) {
+                if (!tabsFound && collectedItems.isEmpty()) {
+                    // 탭이 없는 화면: 현재 화면을 기존 방식으로 한 번 읽는다
+                    currentTab = ""
+                    readCurrentTab()
+                } else {
+                    finishCollect()
+                }
+                return@nextTab
+            }
+            currentTab = tabQueue.removeFirst()
+            web.evaluateJavascript(OrderTabs.clickTabJs(currentTab)) { raw ->
+                if (finished) return@evaluateJavascript
+                val found = try {
+                    val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                    JSONObject(str).optBoolean("found")
+                } catch (e: Exception) { false }
+                if (found) {
+                    tabsFound = true
+                    handler.postDelayed({ if (!finished) readCurrentTab() }, 1600)
+                } else {
+                    handler.postDelayed({ nextTabFn() }, 300)
+                }
+            }
+        }
 
         fun extract() {
             if (extracting || finished) return
             extracting = true
-            scrollStep(web, 0) {
-                readPage(web, store) { items ->
-                    if (items.isEmpty()) { finish("empty"); return@readPage }
-                    val (a, u) = merge(context, profile.name, store, items)
-                    finish("ok", a, u)
-                }
-            }
+            collectedItems.clear()
+            tabQueue.clear()
+            tabQueue.addAll(OrderTabs.channels)
+            tabsFound = false
+            nextTabFn()
         }
 
         fun probe() {
@@ -235,7 +288,10 @@ object AutoSync {
                 val urlOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
                     .any { lower.contains(it) }
                 val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
-                if (hasOrder && (urlOrder || text.contains("주문번호")) && hasPrice) {
+                // 온라인 탭이 비어 가격이 없어도 탭이 있으면 수집한다
+                val hasTabs = text.contains("온라인") && text.contains("오프라인")
+                if (hasOrder && (urlOrder || text.contains("주문번호")) &&
+                    (hasPrice || hasTabs || text.contains("면세품"))) {
                     handler.postDelayed({ extract() }, 1200)
                     return@evaluateJavascript
                 }
@@ -315,7 +371,7 @@ object AutoSync {
         }
     }
 
-    private fun readPage(web: WebView, store: String, done: (List<Purchase>) -> Unit) {
+    private fun readPage(web: WebView, store: String, tab: String, done: (List<Purchase>) -> Unit) {
         val js = "(function(){try{" +
             "function clean(t){return (t||'').replace(/[ \\t]+/g,' ').trim();}" +
             "var priceRe=/(US\\$|USD|\\$)\\s*[0-9]|[0-9,]{3,}\\s*원/;" +
@@ -356,7 +412,12 @@ object AutoSync {
                 }
             }
             sb.append("===FULL===\n").append(json.optString("text"))
-            done(ImportParser.parse(sb.toString(), store, channelHint = "온라인"))
+            // 탭을 눌러 읽은 경우 구분은 탭 기준, 탭이 없으면 기존 판정
+            done(
+                if (tab.isNotBlank()) ImportParser.parse(
+                    sb.toString(), store, channelHint = tab, forceChannel = true
+                ) else ImportParser.parse(sb.toString(), store, channelHint = "온라인")
+            )
         }
     }
 
