@@ -244,35 +244,98 @@ class StoreLoginActivity : AppCompatActivity() {
         extracting = true
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
-        // 지연 로딩 목록이 다 그려지게 아래로 스크롤한 뒤 읽는다
-        webView.evaluateJavascript(
-            "window.scrollTo(0, document.body ? document.body.scrollHeight : 0); true"
-        ) {
-            handler.postDelayed({
-                webView.evaluateJavascript("document.body ? document.body.innerText : ''") { raw ->
-                    extracting = false
-                    if (isFinishing) return@evaluateJavascript
-                    val text = try {
-                        JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
-                    } catch (e: Exception) { "" }
-                    val items = ImportParser.parse(text, storeName)
-                    if (items.isEmpty()) {
-                        if (auto && autoExtractRetries < 2) {
-                            autoExtractRetries++
-                            handler.postDelayed({ extract(auto = true) }, 2000)
-                        } else if (auto) {
-                            setGuide("주문내역 화면에서 면세품을 자동으로 읽지 못했습니다. " +
-                                "목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
-                        } else {
-                            AlertDialog.Builder(this).setTitle("가져오기")
-                                .setMessage("이 화면에서 구매 내역을 찾지 못했습니다. 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
-                                .setPositiveButton("확인", null).show()
-                        }
-                        return@evaluateJavascript
-                    }
-                    showSelect(items)
+        // 지연 로딩 목록이 다 그려지게 단계별로 스크롤한 뒤 읽는다
+        scrollStep(auto, 0)
+    }
+
+    private fun scrollStep(auto: Boolean, step: Int) {
+        if (isFinishing) { extracting = false; return }
+        val fractions = listOf(0.35, 0.7, 1.0, 0.0)
+        if (step >= fractions.size) {
+            handler.postDelayed({ readPage(auto) }, 500)
+            return
+        }
+        val f = fractions[step]
+        // '더보기'가 있으면 눌러 목록을 더 불러온다 (주문상세는 누르지 않는다)
+        val js = "(function(){try{" +
+            "var els=document.querySelectorAll('a,button');" +
+            "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').replace(/\\s+/g,' ').trim();" +
+            "if(t==='더보기'||t==='목록 더보기'){els[i].click();break;}}" +
+            "window.scrollTo(0,(document.body?document.body.scrollHeight:0)*" + f + ");" +
+            "}catch(e){} return true;})()"
+        webView.evaluateJavascript(js) {
+            handler.postDelayed({ scrollStep(auto, step + 1) }, 450)
+        }
+    }
+
+    /**
+     * 상품 카드 단위로 구조화해서 읽는다.
+     * innerText만으로는 상품명이 빠지는 화면이 많아, 가격 요소에서 위로 올라가
+     * 상품 이미지 alt·링크 title(대개 상품명)과 카드 전체 텍스트를 함께 모은다.
+     */
+    private fun readPage(auto: Boolean) {
+        val js = "(function(){try{" +
+            "function clean(t){return (t||'').replace(/[ \\t]+/g,' ').trim();}" +
+            "var priceRe=/(US\\$|USD|\\$)\\s*[0-9]|[0-9,]{3,}\\s*원/;" +
+            "var cards=[];var seen={};" +
+            "var all=document.querySelectorAll('div,li,article,tr,section');" +
+            "for(var i=0;i<all.length&&cards.length<200;i++){" +
+            "var e=all[i];var t=e.innerText||'';" +
+            "if(t.length<10||t.length>1500)continue;" +
+            "if(!priceRe.test(t))continue;" +
+            "var img=e.querySelector('img');" +
+            "var alt=img?clean(img.alt||img.title||''):'';" +
+            "var a=e.querySelector('a[title]');" +
+            "var title=a?clean(a.title):'';" +
+            "var lines=t.split('\\n').filter(function(x){return clean(x);}).length;" +
+            "if(!alt&&!title&&lines<3)continue;" +
+            "var key=t.slice(0,200);if(seen[key])continue;seen[key]=1;" +
+            "cards.push({name:alt||title,text:t.slice(0,1500)});" +
+            "}" +
+            // 다른 카드를 품은 큰 덩어리는 빼고 가장 작은 상품 카드만 남긴다
+            "cards=cards.filter(function(c,i){for(var j=0;j<cards.length;j++){" +
+            "if(i!==j&&cards[j].text.length<c.text.length&&" +
+            "c.text.indexOf(cards[j].text.slice(0,120))>=0)return false;}return true;}).slice(0,60);" +
+            "var full=document.body?document.body.innerText:'';" +
+            "return JSON.stringify({text:full.slice(0,60000),cards:cards});" +
+            "}catch(e){return JSON.stringify({text:document.body?document.body.innerText:'',cards:[]});}})()"
+        webView.evaluateJavascript(js) { raw ->
+            extracting = false
+            if (isFinishing) return@evaluateJavascript
+            val json = try {
+                val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                JSONObject(str)
+            } catch (e: Exception) { JSONObject() }
+            val fullText = json.optString("text")
+            val sb = StringBuilder()
+            val cards = json.optJSONArray("cards")
+            if (cards != null) {
+                for (i in 0 until cards.length()) {
+                    val c = cards.optJSONObject(i) ?: continue
+                    sb.append("===ITEM===\n")
+                    val nm = c.optString("name")
+                    if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
+                    sb.append(c.optString("text")).append("\n")
                 }
-            }, 800)
+            }
+            sb.append("===FULL===\n").append(fullText)
+            // 웹 주문내역에서 가져온 건은 온라인 구매로 구분한다
+            val items = ImportParser.parse(sb.toString(), storeName, channelHint = "온라인")
+            if (items.isEmpty()) {
+                if (auto && autoExtractRetries < 2) {
+                    autoExtractRetries++
+                    handler.postDelayed({ extract(auto = true) }, 2000)
+                } else if (auto) {
+                    setGuide("주문내역 화면에서 면세품을 자동으로 읽지 못했습니다. " +
+                        "목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
+                } else {
+                    AlertDialog.Builder(this).setTitle("가져오기")
+                        .setMessage("이 화면에서 구매 내역을 찾지 못했습니다. 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
+                        .setPositiveButton("확인", null).show()
+                }
+                return@evaluateJavascript
+            }
+            showSelect(items)
         }
     }
 
@@ -284,7 +347,9 @@ class StoreLoginActivity : AppCompatActivity() {
                     (e.name == it.name && e.priceUsd == it.priceUsd))
         }
         val labels = items.map {
-            (if (isDup(it)) "[이미 있음] " else "") + it.name + "  $" + it.priceUsd
+            (if (isDup(it)) "[이미 있음] " else "") + it.detailLabel() +
+                (if (it.orderNo.isNotBlank()) " · " + it.orderNo else "") +
+                (if (it.pickupDate.isNotBlank()) " · 수령 " + it.pickupDate else "")
         }.toTypedArray()
         val checked = BooleanArray(items.size) { i -> !isDup(items[i]) }
         dialogShowing = true

@@ -2,9 +2,39 @@ package com.dsa.test06
 
 import java.util.UUID
 
+/**
+ * 주문내역(웹) / 영수증(OCR) 텍스트에서 면세품 상세 정보를 뽑는다.
+ *
+ * 웹 추출은 StoreLoginActivity가 상품 카드 단위로 구조화해
+ * "===ITEM===\nNAMEHINT: <이미지 alt/링크 title>\n<카드 텍스트>" 블록들과
+ * "===FULL===\n<전체 텍스트>"를 넘긴다. 구조화 블록이 있으면 카드별로
+ * 상품명·브랜드·옵션·정가/할인가·주문번호·수령장소·온라인/오프라인을 뽑고,
+ * 없으면 일반 텍스트에서 가격 줄을 기준으로 위아래 줄을 살펴 상품명을 복원한다.
+ */
 object ImportParser {
     private val stores = listOf("롯데면세점", "신라면세점", "신세계면세점", "현대면세점")
     private val storeKeys = listOf("롯데", "신라", "신세계", "현대")
+
+    private val usdRe = Regex("(?:US\\$|USD|\\$)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)", RegexOption.IGNORE_CASE)
+    private val krwRe = Regex("([0-9][0-9,]{2,})\\s*원")
+    private val dateRe = Regex("(20\\d{2})[-./년]\\s*(\\d{1,2})[-./월]\\s*(\\d{1,2})")
+    private val flightRe = Regex("\\b([A-Z]{2}\\d{3,4})\\b")
+
+    private val statusWords = listOf(
+        "주문완료", "결제완료", "상품준비중", "상품준비", "인도준비", "인도완료", "수령완료",
+        "주문취소", "취소완료", "반품완료", "배송중", "배송완료", "교환권발급", "미인도"
+    )
+    private val buttonWords = listOf(
+        "상세보기", "주문상세", "교환권", "취소신청", "조회", "장바구니", "바로구매",
+        "리뷰", "배송조회", "더보기", "펼치기", "닫기", "이전", "다음", "목록"
+    )
+    private val labelWords = listOf(
+        "주문번호", "주문일", "주문일자", "구매일", "결제일", "수령일", "수령예정일",
+        "출국일", "인도일", "인도장", "수령장소", "수령처", "항공편", "편명",
+        "결제금액", "총금액", "합계", "소계", "총액", "할인금액", "적립금", "쿠폰",
+        "수량", "옵션", "브랜드", "상태", "온라인", "오프라인", "인터넷면세점",
+        "정가", "정상가", "할인가", "판매가", "금액", "가격"
+    )
 
     fun detectStore(text: String, hint: String = ""): String {
         if (hint.isNotBlank()) return hint
@@ -12,73 +42,328 @@ object ImportParser {
         return ""
     }
 
-    fun parse(text: String, storeHint: String = ""): List<Purchase> {
-        val store = detectStore(text, storeHint)
-        val orderNo = Regex("(?:주문번호|주문\\s*No|ORDER\\s*NO)[:\\s]*([A-Za-z0-9-]{6,})", RegexOption.IGNORE_CASE)
-            .find(text)?.groupValues?.get(1)
-            ?: Regex("\\b([A-Z]{1,3}\\d{8,})\\b").find(text)?.groupValues?.get(1) ?: ""
-        val date = Regex("(20\\d{2})[-./](\\d{1,2})[-./](\\d{1,2})").find(text)?.let {
-            "%04d-%02d-%02d".format(it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[3].toInt())
-        } ?: ""
-        val flight = Regex("\\b([A-Z]{2}\\d{3,4})\\b").find(text)?.groupValues?.get(1) ?: ""
+    /** 온라인/오프라인 구분. 인도장(공항)은 수령 장소일 뿐 오프라인 구매가 아니다. */
+    fun detectChannel(text: String, hint: String = ""): String {
+        val offline = listOf("오프라인", "매장구매", "매장 구매", "시내점", "공항점", "현장구매", "현장 구매", "오프라인주문")
+        val online = listOf("온라인", "인터넷면세점", "온라인주문", "모바일주문", "웹주문", "온라인몰")
+        if (offline.any { text.contains(it) }) return "오프라인"
+        if (online.any { text.contains(it) }) return "온라인"
+        return hint
+    }
 
-        val priceRe = Regex("(?:US\\$|USD|\\$)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)", RegexOption.IGNORE_CASE)
-        val items = mutableListOf<Purchase>()
-        val seen = mutableSetOf<String>()
-        val lines = text.lines().map { it.trim() }
-        val skipWords = listOf(
-            "주문번호", "주문일", "수령", "인도장", "인도", "출국", "항공편", "편명",
-            "결제", "할인", "적립금", "쿠폰", "상태", "주문완료", "상품준비",
-            "수량", "옵션", "브랜드", "교환권", "취소", "반품", "조회", "상세"
+    fun parse(text: String, storeHint: String = "", channelHint: String = ""): List<Purchase> {
+        val full = text.substringAfter("===FULL===", text)
+        val store = detectStore(full, storeHint)
+        // 웹 주문내역에서 가져온 건은 기본 온라인으로 본다 (호출 쪽 hint)
+        val globalChannel = detectChannel(full, channelHint)
+        val ctx = Context(
+            store = store,
+            channel = globalChannel,
+            orderNo = findOrderNo(full),
+            pickupDate = labeledDate(full, listOf("출국일", "수령일", "수령예정일", "인도일", "인도예정일"))
+                ?: firstDate(full),
+            purchaseDate = labeledDate(full, listOf("주문일", "주문일자", "구매일", "결제일")) ?: "",
+            flight = flightRe.find(full)?.groupValues?.get(1) ?: "",
+            location = findLocation(full)
         )
-        for ((idx, line) in lines.withIndex()) {
-            if (line.length < 3) continue
-            val m = priceRe.find(line) ?: continue
-            val price = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: continue
-            if (price <= 0) continue
-            var name = line.replace(priceRe, "").replace(Regex("[|*·]"), " ")
-                .replace(Regex("\\s+"), " ").trim(' ', '-', ':')
-            // 주문내역 화면은 상품명과 가격이 다른 줄에 있는 경우가 많다.
-            // 같은 줄에 쓸 만한 이름이 없으면 위쪽 줄에서 상품명을 찾는다.
-            if (name.length < 2 || skipWords.any { name == it || name.startsWith(it) }) {
-                name = ""
-                var back = idx - 1
-                var steps = 0
-                while (back >= 0 && steps < 4) {
-                    val cand = lines[back]
-                    back--; steps++
-                    if (cand.length < 2) continue
-                    if (priceRe.containsMatchIn(cand)) continue
-                    if (Regex("^20\\d{2}[-./]").containsMatchIn(cand)) continue
-                    if (skipWords.any { cand.contains(it) }) continue
-                    if (cand.all { it.isDigit() || it in ".,-:/ " }) continue
-                    name = cand
-                    break
-                }
+
+        if (text.contains("===ITEM===")) {
+            val blocks = text.substringBefore("===FULL===")
+                .split("===ITEM===").map { it.trim() }.filter { it.isNotBlank() }
+            val items = dedupe(blocks.mapNotNull { parseBlock(it, ctx) })
+            val named = items.count { it.name.isNotBlank() && !it.name.endsWith("구매") }
+            if (items.isNotEmpty() && named >= (items.size + 1) / 2) return items.take(50)
+            val plain = parsePlain(full, ctx)
+            if (plain.count { it.name.isNotBlank() } > named) return plain
+            if (items.isNotEmpty()) return items.take(50)
+            return plain
+        }
+        return parsePlain(full, ctx)
+    }
+
+    private data class Context(
+        val store: String, val channel: String, val orderNo: String,
+        val pickupDate: String, val purchaseDate: String,
+        val flight: String, val location: String
+    )
+
+    /** 카드 한 장(또는 주문 한 건) 블록에서 상세 정보를 뽑는다. */
+    private fun parseBlock(block: String, ctx: Context): Purchase? {
+        val lines = block.lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (lines.isEmpty()) return null
+        val hintName = lines.firstOrNull { it.startsWith("NAMEHINT:") }
+            ?.removePrefix("NAMEHINT:")?.trim() ?: ""
+        val bodyLines = lines.filter { !it.startsWith("NAMEHINT:") }
+        val body = bodyLines.joinToString("\n")
+
+        val (saleUsd, listUsd) = usdPrices(body)
+        val krw = krwPrice(body)
+        if (saleUsd <= 0 && krw <= 0) return null
+        if (isTotalOnly(bodyLines)) return null
+
+        var brand = Regex("(?:브랜드|BRAND)[:\\s]*([^\\n|/]{1,30})", RegexOption.IGNORE_CASE)
+            .find(body)?.groupValues?.get(1)?.trim() ?: ""
+        var name = cleanName(hintName)
+        if (name.isBlank() || isBadName(name)) name = bestNameLine(bodyLines) ?: ""
+        // [브랜드] 상품명 형태면 브랜드를 분리한다
+        val bracket = Regex("^\\[([^\\]]{1,30})\\]\\s*(.+)$").find(name)
+        if (bracket != null) {
+            if (brand.isBlank()) brand = bracket.groupValues[1].trim()
+            name = bracket.groupValues[2].trim()
+        }
+        if (name.isBlank()) return null
+
+        return Purchase(
+            id = UUID.randomUUID().toString(),
+            name = name,
+            brand = brand,
+            option = findOption(bodyLines, name),
+            store = detectStore(body, ctx.store),
+            channel = detectChannel(body, ctx.channel),
+            orderNo = findOrderNo(body).ifBlank { ctx.orderNo },
+            quantity = findQty(body),
+            priceUsd = saleUsd,
+            listPriceUsd = listUsd,
+            priceKrw = krw,
+            pickupDate = labeledDate(body, listOf("출국일", "수령일", "수령예정일", "인도일"))
+                ?: firstDate(body).ifBlank { ctx.pickupDate },
+            purchaseDate = labeledDate(body, listOf("주문일", "주문일자", "구매일", "결제일"))
+                ?: ctx.purchaseDate,
+            flightNo = flightRe.find(body)?.groupValues?.get(1) ?: ctx.flight,
+            location = findLocation(body).ifBlank { ctx.location },
+            status = statusWords.firstOrNull { body.contains(it) } ?: ""
+        )
+    }
+
+    /** 일반 텍스트: 가격 줄을 기준으로 위아래 줄에서 상품명·상세를 복원한다. */
+    private fun parsePlain(text: String, ctx: Context): List<Purchase> {
+        val lines = text.lines().map { it.trim() }
+        val items = mutableListOf<Purchase>()
+
+        // USD 가격 줄이 기준, 없으면 원화 가격 줄이 기준
+        var anchors = lines.indices.filter { usdRe.containsMatchIn(lines[it]) && !isTotalLine(lines[it]) }
+        val useUsd = anchors.isNotEmpty()
+        if (!useUsd) anchors = lines.indices.filter { krwRe.containsMatchIn(lines[it]) && !isTotalLine(lines[it]) }
+
+        for (idx in anchors) {
+            val line = lines[idx]
+            val window = lines.subList(maxOf(0, idx - 10), minOf(lines.size, idx + 5))
+            val windowText = window.joinToString("\n")
+            // 가격은 가까운 줄에서만 (옆 상품 가격이 섞이지 않게)
+            val priceText = lines.subList(maxOf(0, idx - 3), minOf(lines.size, idx + 4))
+                .joinToString("\n")
+            val (saleUsd, listUsd) = if (useUsd) usdPrices(priceText) else 0.0 to 0.0
+            // 정가 줄(더 큰 금액만 있는 줄)은 할인가 줄에서 한 건으로 만든다
+            if (useUsd) {
+                val linePrices = usdRe.findAll(line).mapNotNull {
+                    it.groupValues[1].replace(",", "").toDoubleOrNull()
+                }.toList()
+                if (linePrices.isNotEmpty() && linePrices.min() > saleUsd && saleUsd > 0) continue
+                if (saleUsd <= 0) continue
             }
-            if (name.length < 2) continue
-            if (listOf("합계", "총액", "총금액", "결제금액", "TOTAL", "소계").any { name.contains(it, true) }) continue
-            val key = name.lowercase() + "|" + price
-            if (!seen.add(key)) continue
-            val qty = Regex("(?:x|×|수량\\s*)\\s*(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            val krw = krwPrice(priceText)
+            if (!useUsd && krw <= 0) continue
+
+            var brand = Regex("(?:브랜드|BRAND)[:\\s]*([^\\n|/]{1,30})", RegexOption.IGNORE_CASE)
+                .find(windowText)?.groupValues?.get(1)?.trim() ?: ""
+            var name = bestNameLine(window, idx - maxOf(0, idx - 10)) ?: continue
+            val bracket = Regex("^\\[([^\\]]{1,30})\\]\\s*(.+)$").find(name)
+            if (bracket != null) {
+                if (brand.isBlank()) brand = bracket.groupValues[1].trim()
+                name = bracket.groupValues[2].trim()
+            }
             items.add(Purchase(
-                id = UUID.randomUUID().toString(), name = name, store = store,
-                orderNo = orderNo, quantity = qty, priceUsd = price,
-                pickupDate = date, flightNo = flight
+                id = UUID.randomUUID().toString(),
+                name = name,
+                brand = brand,
+                option = findOption(window, name),
+                store = ctx.store,
+                channel = detectChannel(windowText, ctx.channel),
+                orderNo = findOrderNo(windowText).ifBlank { ctx.orderNo },
+                quantity = findQty(windowText),
+                priceUsd = saleUsd,
+                listPriceUsd = listUsd,
+                priceKrw = krw,
+                pickupDate = labeledDate(windowText, listOf("출국일", "수령일", "인도일"))
+                    ?: ctx.pickupDate,
+                purchaseDate = labeledDate(windowText, listOf("주문일", "구매일", "결제일"))
+                    ?: ctx.purchaseDate,
+                flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
+                location = findLocation(windowText).ifBlank { ctx.location },
+                status = statusWords.firstOrNull { windowText.contains(it) } ?: ""
             ))
             if (items.size >= 50) break
         }
-        if (items.isEmpty()) {
-            val total = priceRe.findAll(text).mapNotNull { it.groupValues[1].replace(",", "").toDoubleOrNull() }.maxOrNull()
-            if (total != null && total > 0) {
-                items.add(Purchase(
-                    id = UUID.randomUUID().toString(),
-                    name = if (store.isNotBlank()) store + " 구매" else "면세점 구매",
-                    store = store, orderNo = orderNo, priceUsd = total,
-                    pickupDate = date, flightNo = flight
-                ))
+
+        val result = dedupe(items)
+        if (result.isNotEmpty()) return result
+        // 마지막 폴백: 총액 한 건이라도 (이름은 못 찾은 상태로 표시)
+        val total = usdRe.findAll(text).mapNotNull {
+            it.groupValues[1].replace(",", "").toDoubleOrNull()
+        }.maxOrNull()
+        if (total != null && total > 0) {
+            return listOf(Purchase(
+                id = UUID.randomUUID().toString(),
+                name = if (ctx.store.isNotBlank()) ctx.store + " 구매 (상품명 미확인)" else "면세점 구매 (상품명 미확인)",
+                store = ctx.store, channel = ctx.channel, orderNo = ctx.orderNo,
+                priceUsd = total, pickupDate = ctx.pickupDate,
+                purchaseDate = ctx.purchaseDate, flightNo = ctx.flight, location = ctx.location
+            ))
+        }
+        return emptyList()
+    }
+
+    private fun dedupe(items: List<Purchase>): List<Purchase> {
+        val seen = mutableSetOf<String>()
+        return items.filter {
+            val key = it.name.lowercase() + "|" + it.option.lowercase() + "|" +
+                it.priceUsd + "|" + it.priceKrw + "|" + it.orderNo
+            seen.add(key)
+        }
+    }
+
+    // ---------- 필드 추출 ----------
+
+    /** (할인가, 정가). 라벨이 있으면 라벨 우선, 없으면 작은 쪽이 할인가. */
+    private fun usdPrices(text: String): Pair<Double, Double> {
+        fun labeled(words: List<String>): Double? {
+            for (w in words) {
+                val m = Regex(w + "[^0-9$]{0,8}(?:US\\$|USD|\\$)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+                    RegexOption.IGNORE_CASE).find(text)
+                if (m != null) return m.groupValues[1].replace(",", "").toDoubleOrNull()
+            }
+            return null
+        }
+        val all = usdRe.findAll(text).mapNotNull {
+            it.groupValues[1].replace(",", "").toDoubleOrNull()
+        }.filter { it > 0 }.toList()
+        if (all.isEmpty()) return 0.0 to 0.0
+        val sale = labeled(listOf("할인가", "판매가", "결제금액", "결제가", "최종가"))
+        val list = labeled(listOf("정가", "정상가", "소비자가"))
+        val saleVal = sale ?: all.min()
+        var listVal = list ?: (all.max().takeIf { it > saleVal } ?: 0.0)
+        if (listVal <= saleVal) listVal = 0.0
+        return saleVal to listVal
+    }
+
+    private fun krwPrice(text: String): Double {
+        // 환율·적립·포인트 줄의 원화는 상품 가격이 아니다
+        val candidates = text.lines()
+            .filter { !it.contains("환율") && !it.contains("적립") && !it.contains("포인트") && !it.contains("1달러") }
+            .flatMap { line ->
+                krwRe.findAll(line).mapNotNull {
+                    it.groupValues[1].replace(",", "").toDoubleOrNull()
+                }.toList()
+            }.filter { it >= 100 }
+        return candidates.maxOrNull() ?: 0.0
+    }
+
+    private fun findOrderNo(text: String): String =
+        Regex("(?:주문번호|주문\\s*No|ORDER\\s*NO)[:\\s]*([A-Za-z0-9-]{6,})", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)
+            ?: Regex("\\b([A-Z]{1,3}\\d{8,})\\b").find(text)?.groupValues?.get(1) ?: ""
+
+    private fun firstDate(text: String): String =
+        dateRe.find(text)?.let { fmtDate(it) } ?: ""
+
+    private fun labeledDate(text: String, labels: List<String>): String? {
+        for (label in labels) {
+            val idx = text.indexOf(label)
+            if (idx >= 0) {
+                val m = dateRe.find(text.substring(idx, minOf(text.length, idx + 40)))
+                if (m != null) return fmtDate(m)
             }
         }
-        return items
+        return null
+    }
+
+    private fun fmtDate(m: MatchResult): String = "%04d-%02d-%02d".format(
+        m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()
+    )
+
+    private fun findLocation(text: String): String {
+        val m = Regex("(?:인도장|수령장소|수령처|인도장소|수령지)[:\\s]*([^\\n|]{2,40})")
+            .find(text) ?: return ""
+        return m.groupValues[1].trim().trim('-', ':')
+    }
+
+    private fun findQty(text: String): Int =
+        Regex("수량\\s*[:x×]?\\s*(\\d+)").find(text)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("[x×]\\s*(\\d+)\\b").find(text)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 1
+
+    private fun findOption(lines: List<String>, name: String): String {
+        for (line in lines) {
+            val t = line.trim()
+            if (t == name || t.length < 2 || t.length > 60) continue
+            val labeled = Regex("(?:옵션|색상|호수|용량|선택)[:\\s]+(.+)").find(t)
+            if (labeled != null) return labeled.groupValues[1].trim()
+            // 용량·호수만 있는 줄 (예: 100ml, 21호, 50g x 2)
+            if (Regex("^\\d+(\\.\\d+)?\\s*(ml|g|kg|l|호|개입|매|정)(\\s*[x×]\\s*\\d+)?$",
+                    RegexOption.IGNORE_CASE).matches(t)) return t
+        }
+        // 상품명 안의 용량 표기도 옵션으로 보여준다
+        return Regex("(\\d+(\\.\\d+)?\\s*(?:ml|g|kg|호))", RegexOption.IGNORE_CASE)
+            .find(name)?.groupValues?.get(1)?.replace(" ", "") ?: ""
+    }
+
+    // ---------- 상품명 후보 ----------
+
+    private fun cleanName(s: String): String = s.replace(Regex("\\s+"), " ").trim(' ', '-', ':', '|')
+
+    private fun isTotalLine(line: String): Boolean =
+        listOf("합계", "총액", "총금액", "결제금액", "TOTAL", "소계", "총 결제")
+            .any { line.contains(it, true) } && !line.contains("상품")
+
+    private fun isTotalOnly(lines: List<String>): Boolean =
+        lines.any { isTotalLine(it) } && bestNameLine(lines) == null
+
+    private fun isBadName(name: String): Boolean {
+        val t = cleanName(name)
+        if (t.length < 2 || t.length > 90) return true
+        if (usdRe.containsMatchIn(t) || krwRe.containsMatchIn(t)) return true
+        if (dateRe.containsMatchIn(t)) return true
+        if (flightRe.matches(t)) return true
+        if (stores.any { t == it } || storeKeys.any { t == it }) return true
+        if (statusWords.any { t == it } || buttonWords.any { t == it }) return true
+        if (labelWords.any { t == it || t.startsWith(it + ":") || t.startsWith(it + " ") }) return true
+        if (t.all { it.isDigit() || it in ".,-:/() " }) return true
+        if (Regex("^수량\\s*\\d+$").matches(t)) return true
+        if (t == "온라인" || t == "오프라인" || t == "온라인주문" || t == "오프라인주문") return true
+        // 글자가 거의 없으면 상품명이 아니다
+        if (t.count { it.isLetter() } < 2) return true
+        return false
+    }
+
+    private fun nameScore(line: String): Int {
+        val t = cleanName(line)
+        if (isBadName(t)) return -1
+        var score = 0
+        if (t.length in 4..60) score += 3 else if (t.length in 2..90) score += 1
+        if (t.any { it in '가'..'힣' }) score += 3
+        if (t.count { it.isLetter() } >= 4) score += 2
+        if (t.startsWith("[")) score += 2
+        if (Regex("\\d+\\s*(ml|g|kg|호|세트)", RegexOption.IGNORE_CASE).containsMatchIn(t)) score += 1
+        if (t.contains(" ")) score += 1
+        // 가격·날짜·편명이 섞인 줄은 감점 (상품명만 있는 줄 우선)
+        if (t.any { it.isDigit() } && t.count { it.isDigit() } > t.length / 3) score -= 2
+        return score
+    }
+
+    private fun bestNameLine(lines: List<String>, anchorIdx: Int = -1): String? {
+        var best: String? = null
+        var bestScore = 0
+        for ((i, line) in lines.withIndex()) {
+            // 한 줄에 상품명+가격이 같이 있으면 가격 부분을 떼고 본다
+            val stripped = cleanName(line.replace(usdRe, " ").replace(krwRe, " "))
+            var s = nameScore(stripped)
+            if (s > 0 && anchorIdx >= 0) {
+                // 가격 줄에서 멀수록, 특히 아래쪽(다음 상품)일수록 감점
+                val dist = i - anchorIdx
+                s -= if (dist > 0) dist * 2 else -dist / 3
+            }
+            if (s > bestScore) { bestScore = s; best = stripped }
+        }
+        return best
     }
 }

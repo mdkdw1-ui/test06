@@ -10,7 +10,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ArrayAdapter
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -100,7 +102,7 @@ class MainActivity : AppCompatActivity() {
         val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
         recognizer.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { result ->
-                val items = ImportParser.parse(result.text)
+                val items = ImportParser.parse(result.text, channelHint = "오프라인")
                 if (items.isEmpty()) {
                     AlertDialog.Builder(this).setTitle("영수증 스캔")
                         .setMessage("구매 내역을 찾지 못했습니다. 금액($)이 보이게 다시 찍어 주세요.")
@@ -113,7 +115,7 @@ class MainActivity : AppCompatActivity() {
     private fun showImportSelect(items: List<Purchase>) {
         val labels = items.map {
             val dup = purchases.any { e -> e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name }
-            (if (dup) "[이미 있음] " else "") + it.name + "  $" + it.priceUsd +
+            (if (dup) "[이미 있음] " else "") + it.detailLabel() +
                 if (it.store.isNotBlank()) " · " + it.store else ""
         }.toTypedArray()
         val checked = BooleanArray(items.size) { i ->
@@ -390,7 +392,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun filteredSorted(): List<Purchase> {
         val list = purchases.filter { p -> (selectedPerson == "전체" || p.person == selectedPerson) && (
-            query.isEmpty() || listOf(p.name, p.store, p.orderNo, p.flightNo)
+            query.isEmpty() || listOf(p.name, p.brand, p.option, p.store, p.channel, p.status, p.orderNo, p.flightNo)
                 .any { it.lowercase().contains(query) })
         }
         val today = LocalDate.now().toString()
@@ -416,8 +418,11 @@ class MainActivity : AppCompatActivity() {
         val perPerson = profiles.joinToString(" · ") { n ->
             n + " $" + NumberFormat.getNumberInstance(Locale.US).format(purchases.filter { it.person == n }.sumOf { it.priceUsd })
         }
+        val onlineCount = purchases.count { it.channel == "온라인" }
+        val offlineCount = purchases.count { it.channel == "오프라인" }
         findViewById<TextView>(R.id.allTotal).text =
-            "전체 합계 USD " + NumberFormat.getNumberInstance(Locale.US).format(allUsd) + "  (" + perPerson + ")"
+            "전체 합계 USD " + NumberFormat.getNumberInstance(Locale.US).format(allUsd) +
+            "  (" + perPerson + ") · 온라인 " + onlineCount + "건 · 오프라인 " + offlineCount + "건"
         findViewById<TextView>(R.id.totalUsd).text =
             "USD " + NumberFormat.getNumberInstance(Locale.US).format(totalUsd)
         findViewById<TextView>(R.id.totalKrw).text =
@@ -467,6 +472,13 @@ class MainActivity : AppCompatActivity() {
         val editFlight = view.findViewById<EditText>(R.id.editFlight)
         val editLocation = view.findViewById<EditText>(R.id.editLocation)
         val editMemo = view.findViewById<EditText>(R.id.editMemo)
+        val editBrand = view.findViewById<EditText>(R.id.editBrand)
+        val editOption = view.findViewById<EditText>(R.id.editOption)
+        val editChannel = view.findViewById<Spinner>(R.id.editChannel)
+        val editListUsd = view.findViewById<EditText>(R.id.editListUsd)
+        val editStatus = view.findViewById<EditText>(R.id.editStatus)
+        val channelOptions = listOf("구분 미정", "온라인", "오프라인")
+        editChannel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, channelOptions)
 
         if (existing != null) {
             editName.setText(existing.name)
@@ -480,6 +492,11 @@ class MainActivity : AppCompatActivity() {
             editFlight.setText(existing.flightNo)
             editLocation.setText(existing.location)
             editMemo.setText(existing.memo)
+            editBrand.setText(existing.brand)
+            editOption.setText(existing.option)
+            editChannel.setSelection(channelOptions.indexOf(existing.channel).coerceAtLeast(0))
+            editListUsd.setText(if (existing.listPriceUsd > 0) existing.listPriceUsd.toString() else "")
+            editStatus.setText(existing.status)
         } else {
             editQty.setText("1")
             editPurchase.setText(LocalDate.now().toString())
@@ -507,6 +524,12 @@ class MainActivity : AppCompatActivity() {
                 p.flightNo = editFlight.text.toString().trim()
                 p.location = editLocation.text.toString().trim()
                 p.memo = editMemo.text.toString().trim()
+                p.brand = editBrand.text.toString().trim()
+                p.option = editOption.text.toString().trim()
+                p.channel = channelOptions.getOrElse(editChannel.selectedItemPosition) { "" }
+                    .takeIf { it != "구분 미정" } ?: ""
+                p.listPriceUsd = editListUsd.text.toString().toDoubleOrNull() ?: 0.0
+                p.status = editStatus.text.toString().trim()
                 if (existing == null) { p.person = currentPerson(); purchases.add(p) }
                 saveAndRefresh()
             }

@@ -6,6 +6,12 @@
 
 <EditText android:id="@+id/editName" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="상품명" />
 
+<EditText android:id="@+id/editBrand" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="브랜드" />
+
+<EditText android:id="@+id/editOption" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="옵션/용량 (예: 100ml, 21호)" />
+
+<Spinner android:id="@+id/editChannel" android:layout_width="match_parent" android:layout_height="wrap_content" />
+
 <EditText android:id="@+id/editStore" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="면세점 (롯데/신라/신세계/현대 등)" />
 
 <EditText android:id="@+id/editOrder" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="주문번호" />
@@ -18,6 +24,10 @@
 
 <EditText android:id="@+id/editKrw" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2" android:hint="가격(KRW)" android:inputType="number" />
 </LinearLayout>
+
+<EditText android:id="@+id/editListUsd" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="정가(USD, 할인 전)" android:inputType="numberDecimal" />
+
+<EditText android:id="@+id/editStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="상태 (주문완료/인도완료 등)" />
 
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
 

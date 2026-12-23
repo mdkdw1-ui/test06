@@ -54,22 +54,46 @@ class PurchaseAdapter(
 
     class ItemVH(v: View) : RecyclerView.ViewHolder(v) {
         private val name: TextView = v.findViewById(R.id.itemName)
+        private val detail: TextView = v.findViewById(R.id.itemDetail)
         private val meta: TextView = v.findViewById(R.id.itemMeta)
         private val price: TextView = v.findViewById(R.id.itemPrice)
         private val date: TextView = v.findViewById(R.id.itemDate)
 
         fun bind(p: Purchase, onClick: (Purchase) -> Unit, onLongClick: (Purchase) -> Unit) {
-            name.text = p.name.ifBlank { "(이름 없음)" }
+            name.text = buildString {
+                if (p.brand.isNotBlank()) append(p.brand + " ")
+                append(p.name.ifBlank { "(상품명 없음)" })
+            }
+            detail.text = buildString {
+                if (p.option.isNotBlank()) append("옵션 " + p.option)
+                if (p.status.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(p.status)
+                }
+                if (p.purchaseDate.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append("구매 " + p.purchaseDate)
+                }
+            }
+            detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
             meta.text = buildString {
+                if (p.channel.isNotBlank()) append("[" + p.channel + "] ")
                 append(p.store.ifBlank { "면세점 미정" })
-                if (p.orderNo.isNotBlank()) append(" · " + p.orderNo)
                 append(" · 수량 " + p.quantity)
+                if (p.orderNo.isNotBlank()) append(" · 주문 " + p.orderNo)
             }
             val usd = NumberFormat.getNumberInstance(Locale.US).format(p.priceUsd)
             val krw = NumberFormat.getNumberInstance(Locale.KOREA).format(p.priceKrw.toLong())
-            price.text = "USD " + usd + " / ₩" + krw
+            price.text = buildString {
+                append("USD " + usd)
+                if (p.listPriceUsd > p.priceUsd && p.priceUsd > 0) {
+                    val pct = ((1 - p.priceUsd / p.listPriceUsd) * 100).toInt()
+                    append(" (정가 $" + Purchase.trimNum(p.listPriceUsd) + ", " + pct + "% 할인)")
+                }
+                if (p.priceKrw > 0) append(" / ₩" + krw)
+            }
             date.text = buildString {
-                append(p.pickupDate.ifBlank { "수령일 미정" })
+                append("수령 " + p.pickupDate.ifBlank { "미정" })
                 if (p.flightNo.isNotBlank()) append(" · " + p.flightNo)
                 if (p.location.isNotBlank()) append(" · " + p.location)
             }
