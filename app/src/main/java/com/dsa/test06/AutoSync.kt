@@ -1,0 +1,408 @@
+package com.dsa.test06
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 저장된 사람별 로그인 세션으로 각 면세점 주문내역을 백그라운드에서
+ * 자동으로 가져와 로컬 저장(DB)에 반영한다. 서버 스크래핑은 하지 않고
+ * 폰 안 WebView로만 읽는다. 하루 1회 WorkManager + 앱 실행 시 확인.
+ */
+object AutoSync {
+    val stores = listOf(
+        "롯데면세점" to "https://kor.lottedfs.com",
+        "신라면세점" to "https://www.shilladfs.com",
+        "신세계면세점" to "https://www.ssgdfs.com",
+        "현대면세점" to "https://www.hddfs.com"
+    )
+
+    private const val PREF = "auto_sync"
+    private val running = AtomicBoolean(false)
+    private val handler = Handler(Looper.getMainLooper())
+
+    fun scheduleDaily(context: Context) {
+        try {
+            val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.DAYS)
+                .setConstraints(
+                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                )
+                .build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniquePeriodicWork("daily_dutyfree_sync", ExistingPeriodicWorkPolicy.KEEP, req)
+        } catch (e: Exception) { }
+    }
+
+    fun lastSyncMs(context: Context): Long =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong("last", 0L)
+
+    fun statusText(context: Context): String {
+        val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val last = p.getLong("last", 0L)
+        val expired = p.getString("expired", "") ?: ""
+        val msg = p.getString("msg", "") ?: ""
+        val sb = StringBuilder()
+        if (last > 0) {
+            sb.append("자동 동기화: ")
+                .append(SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(Date(last)))
+            if (msg.isNotBlank()) sb.append(" · ").append(msg)
+        } else {
+            sb.append("자동 동기화: 면세점 로그인 한 번이면 하루 1회·앱 실행 시 자동으로 가져옵니다")
+        }
+        if (expired.isNotBlank()) sb.append("\n⚠ 로그인 만료: ").append(expired).append(" — 다시 로그인해 주세요")
+        return sb.toString()
+    }
+
+    /** 앱 실행 시: 마지막 동기화가 1시간 넘었으면 자동 확인 (force면 무조건) */
+    fun syncOnLaunch(context: Context, force: Boolean = false, onDone: (() -> Unit)? = null) {
+        if (!force && System.currentTimeMillis() - lastSyncMs(context) < 60 * 60 * 1000L) {
+            onDone?.invoke(); return
+        }
+        syncAll(context, onDone)
+    }
+
+    fun syncAll(context: Context, onDone: (() -> Unit)? = null) {
+        val app = context.applicationContext
+        if (!running.compareAndSet(false, true)) { onDone?.invoke(); return }
+        val combos = mutableListOf<Triple<Profile, String, String>>()
+        for (profile in Profiles.loadProfiles(app)) {
+            for ((store, url) in stores) {
+                if (PersonSessions.hasSession(app, profile.id, store)) {
+                    combos.add(Triple(profile, store, url))
+                }
+            }
+        }
+        if (combos.isEmpty()) {
+            running.set(false)
+            saveStatus(app, "로그인 저장된 면세점 없음", "")
+            onDone?.invoke(); return
+        }
+        var added = 0; var updated = 0
+        val expired = mutableListOf<String>()
+        var idx = 0
+        fun next() {
+            if (idx >= combos.size) {
+                running.set(false)
+                val msg = "새 " + added + "건 · 갱신 " + updated + "건"
+                saveStatus(app, msg, expired.joinToString(", "))
+                if (expired.isNotEmpty()) notifyExpired(app, expired)
+                handler.post { onDone?.invoke() }
+                return
+            }
+            val (profile, store, url) = combos[idx++]
+            syncOne(app, profile, store, url) { result, a, u ->
+                added += a; updated += u
+                if (result == "expired") expired.add(profile.name + " " + store)
+                next()
+            }
+        }
+        handler.post { next() }
+    }
+
+    private fun saveStatus(context: Context, msg: String, expired: String) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putLong("last", System.currentTimeMillis())
+            .putString("msg", msg)
+            .putString("expired", expired)
+            .apply()
+    }
+
+    private fun notifyExpired(context: Context, expired: List<String>) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(
+                    NotificationChannel("sync", "면세점 자동 동기화", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+            val intent = Intent(context, MainActivity::class.java)
+            val pi = PendingIntent.getActivity(
+                context, 1, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = NotificationCompat.Builder(context, "sync")
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle("면세점 로그인 만료")
+                .setContentText(expired.joinToString(", ") + " 다시 로그인하면 자동 동기화가 이어집니다")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(1001, n)
+        } catch (e: Exception) { }
+    }
+
+    private val orderLinkTexts = listOf(
+        "주문내역", "주문·취소내역", "주문/취소내역", "주문취소내역",
+        "구매내역", "쇼핑내역", "주문조회", "주문/배송조회", "교환권 조회", "교환권"
+    )
+    private val myLinkTexts = listOf("마이롯데", "마이신라", "마이현대", "마이페이지", "마이쇼핑", "MY")
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun syncOne(
+        context: Context, profile: Profile, store: String, url: String,
+        done: (String, Int, Int) -> Unit
+    ) {
+        var finished = false
+        var navCount = 0
+        var lastNav = ""
+        var extracting = false
+        var loginSeen = 0
+        lateinit var web: WebView
+        fun finish(result: String, a: Int = 0, u: Int = 0) {
+            if (finished) return
+            finished = true
+            try { PersonSessions.capture(context, profile.id, store, web.url) } catch (e: Exception) { }
+            try { web.stopLoading(); web.destroy() } catch (e: Exception) { }
+            done(result, a, u)
+        }
+        // 한 면세점당 최대 70초
+        handler.postDelayed({ finish(if (loginSeen > 0) "expired" else "timeout") }, 70000)
+
+        fun extract() {
+            if (extracting || finished) return
+            extracting = true
+            scrollStep(web, 0) {
+                readPage(web, store) { items ->
+                    if (items.isEmpty()) { finish("empty"); return@readPage }
+                    val (a, u) = merge(context, profile.name, store, items)
+                    finish("ok", a, u)
+                }
+            }
+        }
+
+        fun probe() {
+            if (finished || extracting) return
+            val js = "(function(){try{" +
+                "var t=document.body?document.body.innerText:'';" +
+                "var links=[];var els=document.querySelectorAll('a,button');" +
+                "for(var i=0;i<els.length&&links.length<400;i++){var e=els[i];" +
+                "var txt=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();" +
+                "if(txt)links.push({t:txt.slice(0,40),h:e.href||''});}" +
+                "var pw=!!document.querySelector('input[type=password]');" +
+                "return JSON.stringify({url:location.href,text:t.slice(0,15000),links:links,pw:pw});" +
+                "}catch(e){return JSON.stringify({url:location.href,text:'',links:[],pw:false});}})()"
+            web.evaluateJavascript(js) { raw ->
+                if (finished || extracting) return@evaluateJavascript
+                val json = try {
+                    val s = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                    JSONObject(s)
+                } catch (e: Exception) { return@evaluateJavascript }
+                val cur = json.optString("url")
+                val text = json.optString("text")
+                val lower = cur.lowercase()
+                val links = mutableListOf<Pair<String, String>>()
+                json.optJSONArray("links")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        links.add(o.optString("t") to o.optString("h"))
+                    }
+                }
+                val loginPage = json.optBoolean("pw") || lower.contains("login") ||
+                    lower.contains("signin") || lower.contains("sign-in")
+                if (loginPage) {
+                    loginSeen++
+                    if (loginSeen >= 2) finish("expired")
+                    return@evaluateJavascript
+                }
+                val orderWords = listOf("주문내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
+                val hasOrder = orderWords.any { text.contains(it) }
+                val urlOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
+                    .any { lower.contains(it) }
+                val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
+                if (hasOrder && (urlOrder || text.contains("주문번호")) && hasPrice) {
+                    handler.postDelayed({ extract() }, 1200)
+                    return@evaluateJavascript
+                }
+                val loggedIn = text.contains("로그아웃") ||
+                    links.any { it.second.lowercase().contains("logout") } ||
+                    (hasOrder && myLinkTexts.any { text.contains(it) }) ||
+                    (urlOrder && hasOrder)
+                if (!loggedIn || navCount >= 4) return@evaluateJavascript
+                val target = findLink(links, orderLinkTexts) ?: findLink(links, myLinkTexts) ?: return@evaluateJavascript
+                val (linkText, href) = target
+                if (href.isNotBlank() && !href.startsWith("javascript") && href != cur && href != lastNav) {
+                    navCount++; lastNav = href; web.loadUrl(href)
+                } else if (href != lastNav || navCount == 0) {
+                    navCount++; lastNav = href; clickByText(web, linkText)
+                }
+            }
+        }
+
+        web = WebView(context)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        // 화면에 붙이지 않아도 innerText가 읽히게 크기를 잡아준다
+        web.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
+        )
+        web.layout(0, 0, 1080, 1920)
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        web.webChromeClient = WebChromeClient()
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, u: String?) {
+                CookieManager.getInstance().flush()
+                PersonSessions.capture(context, profile.id, store, u)
+                handler.postDelayed({ probe() }, 900)
+                handler.postDelayed({ probe() }, 2800)
+            }
+        }
+        PersonSessions.restore(context, profile.id, store) { web.loadUrl(url) }
+    }
+
+    private fun findLink(links: List<Pair<String, String>>, texts: List<String>): Pair<String, String>? {
+        for (want in texts) {
+            links.firstOrNull { it.first == want }?.let { return it }
+            links.firstOrNull { it.first.contains(want) && it.first.length <= want.length + 6 }
+                ?.let { return it }
+        }
+        return null
+    }
+
+    private fun clickByText(web: WebView, linkText: String) {
+        val escaped = linkText.replace("\\", "\\\\").replace("'", "\\'")
+        val js = "(function(){var els=document.querySelectorAll('a,button');" +
+            "for(var i=0;i<els.length;i++){var t=(els[i].innerText||els[i].textContent||'')" +
+            ".replace(/\\s+/g,' ').trim();" +
+            "if(t==='" + escaped + "'){els[i].click();return true;}}" +
+            "for(var j=0;j<els.length;j++){var t2=(els[j].innerText||els[j].textContent||'')" +
+            ".replace(/\\s+/g,' ').trim();" +
+            "if(t2.indexOf('" + escaped + "')>=0&&t2.length<='" + escaped + "'.length+6)" +
+            "{els[j].click();return true;}}return false;})()"
+        web.evaluateJavascript(js) { }
+    }
+
+    private fun scrollStep(web: WebView, step: Int, done: () -> Unit) {
+        val fractions = listOf(0.35, 0.7, 1.0, 0.0)
+        if (step >= fractions.size) {
+            handler.postDelayed({ done() }, 500); return
+        }
+        val js = "(function(){try{" +
+            "var els=document.querySelectorAll('a,button');" +
+            "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').replace(/\\s+/g,' ').trim();" +
+            "if(t==='더보기'||t==='목록 더보기'){els[i].click();break;}}" +
+            "window.scrollTo(0,(document.body?document.body.scrollHeight:0)*" + fractions[step] + ");" +
+            "}catch(e){} return true;})()"
+        web.evaluateJavascript(js) {
+            handler.postDelayed({ scrollStep(web, step + 1, done) }, 450)
+        }
+    }
+
+    private fun readPage(web: WebView, store: String, done: (List<Purchase>) -> Unit) {
+        val js = "(function(){try{" +
+            "function clean(t){return (t||'').replace(/[ \\t]+/g,' ').trim();}" +
+            "var priceRe=/(US\\$|USD|\\$)\\s*[0-9]|[0-9,]{3,}\\s*원/;" +
+            "var cards=[];var seen={};" +
+            "var all=document.querySelectorAll('div,li,article,tr,section');" +
+            "for(var i=0;i<all.length&&cards.length<200;i++){" +
+            "var e=all[i];var t=e.innerText||'';" +
+            "if(t.length<10||t.length>1500)continue;" +
+            "if(!priceRe.test(t))continue;" +
+            "var img=e.querySelector('img');" +
+            "var alt=img?clean(img.alt||img.title||''):'';" +
+            "var a=e.querySelector('a[title]');" +
+            "var title=a?clean(a.title):'';" +
+            "var lines=t.split('\\n').filter(function(x){return clean(x);}).length;" +
+            "if(!alt&&!title&&lines<3)continue;" +
+            "var key=t.slice(0,200);if(seen[key])continue;seen[key]=1;" +
+            "cards.push({name:alt||title,text:t.slice(0,1500)});" +
+            "}" +
+            "cards=cards.filter(function(c,i){for(var j=0;j<cards.length;j++){" +
+            "if(i!==j&&cards[j].text.length<c.text.length&&" +
+            "c.text.indexOf(cards[j].text.slice(0,120))>=0)return false;}return true;}).slice(0,60);" +
+            "var full=document.body?document.body.innerText:'';" +
+            "return JSON.stringify({text:full.slice(0,60000),cards:cards});" +
+            "}catch(e){return JSON.stringify({text:document.body?document.body.innerText:'',cards:[]});}})()"
+        web.evaluateJavascript(js) { raw ->
+            val json = try {
+                val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                JSONObject(str)
+            } catch (e: Exception) { JSONObject() }
+            val sb = StringBuilder()
+            json.optJSONArray("cards")?.let { cards ->
+                for (i in 0 until cards.length()) {
+                    val c = cards.optJSONObject(i) ?: continue
+                    sb.append("===ITEM===\n")
+                    val nm = c.optString("name")
+                    if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
+                    sb.append(c.optString("text")).append("\n")
+                }
+            }
+            sb.append("===FULL===\n").append(json.optString("text"))
+            done(ImportParser.parse(sb.toString(), store, channelHint = "온라인"))
+        }
+    }
+
+    /** 가져온 목록을 로컬 저장에 반영: 새 건 추가, 기존 건 상태·수령일 등 갱신 */
+    fun merge(context: Context, personName: String, store: String, items: List<Purchase>): Pair<Int, Int> {
+        val existing = PurchaseStore.load(context)
+        var added = 0; var updated = 0
+        for (it in items) {
+            if (it.store.isBlank()) it.store = store
+            val match = existing.firstOrNull { e ->
+                e.person == personName && e.store == it.store &&
+                    ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
+                        (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank()))
+            }
+            if (match == null) {
+                it.person = personName
+                existing.add(it); added++
+            } else {
+                var changed = false
+                fun upd(old: String, new: String): String =
+                    if (new.isNotBlank() && new != old) { changed = true; new } else old
+                match.status = upd(match.status, it.status)
+                match.pickupDate = upd(match.pickupDate, it.pickupDate)
+                match.flightNo = upd(match.flightNo, it.flightNo)
+                match.location = upd(match.location, it.location)
+                match.brand = upd(match.brand, it.brand)
+                match.option = upd(match.option, it.option)
+                match.channel = upd(match.channel, it.channel)
+                match.orderNo = upd(match.orderNo, it.orderNo)
+                if (it.listPriceUsd > 0 && it.listPriceUsd != match.listPriceUsd) {
+                    match.listPriceUsd = it.listPriceUsd; changed = true
+                }
+                if (changed) updated++
+            }
+        }
+        if (added > 0 || updated > 0) PurchaseStore.save(context, existing)
+        return added to updated
+    }
+}
+
+class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result {
+        val latch = CountDownLatch(1)
+        AutoSync.syncAll(applicationContext) { latch.countDown() }
+        // 사람·면세점 조합 수만큼 여유 있게 기다린다 (최대 9분)
+        latch.await(9, TimeUnit.MINUTES)
+        return Result.success()
+    }
+}

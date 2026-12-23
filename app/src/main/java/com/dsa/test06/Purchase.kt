@@ -22,6 +22,13 @@ var memo: String = "",
 var purchaseDate: String = "",
 var person: String = ""
 ) {
+/** 수령 완료·취소된 건 (목록에서 숨긴다) */
+fun isReceived(): Boolean {
+val st = status.replace(" ", "")
+return st.contains("수령완료") || st.contains("인도완료") || st.contains("배송완료") ||
+st.contains("취소완료") || st.contains("주문취소") || st.contains("반품완료")
+}
+
 /** 목록·선택창에 쓰는 한 줄 상세 표시 */
 fun detailLabel(): String {
 val parts = mutableListOf<String>()

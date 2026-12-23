@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private var query = ""
     private var profiles: MutableList<String> = mutableListOf()
     private var selectedPerson = ""
+    private var showReceived = false // 수령 완료 건은 기본으로 표시하지 않는다
 
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -279,6 +280,18 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_phones -> { showPhones(); true }
                 R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
+                R.id.action_sync -> {
+                    toast("면세점 주문내역 자동 동기화 중...")
+                    AutoSync.syncAll(this) {
+                        purchases = PurchaseStore.load(this); refresh(); toast("자동 동기화 완료")
+                    }
+                    true
+                }
+                R.id.action_received -> {
+                    showReceived = !showReceived
+                    item.title = if (showReceived) "수령완료 숨기기" else "수령완료 보기"
+                    refresh(); true
+                }
                 R.id.action_update -> { checkUpdate(); true }
                 else -> false
             }
@@ -329,6 +342,17 @@ class MainActivity : AppCompatActivity() {
 
         RateRepo.fetch { refresh() }
         refresh()
+        // 하루 1회 자동 동기화 예약 + 앱 실행 시 자동 확인 (수동 탭 불필요)
+        AutoSync.scheduleDaily(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
+        AutoSync.syncOnLaunch(this) {
+            purchases = PurchaseStore.load(this); refresh()
+        }
     }
 
     private fun currentPerson(): String =
@@ -391,7 +415,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun filteredSorted(): List<Purchase> {
-        val list = purchases.filter { p -> (selectedPerson == "전체" || p.person == selectedPerson) && (
+        val list = purchases.filter { p -> (showReceived || !p.isReceived()) &&
+            (selectedPerson == "전체" || p.person == selectedPerson) && (
             query.isEmpty() || listOf(p.name, p.brand, p.option, p.store, p.channel, p.status, p.orderNo, p.flightNo)
                 .any { it.lowercase().contains(query) })
         }
@@ -409,26 +434,32 @@ class MainActivity : AppCompatActivity() {
     private fun refresh() {
         updateLoginButton()
         val rate = RateRepo.rate
-        val mine = if (selectedPerson == "전체") purchases else purchases.filter { it.person == selectedPerson }
+        val visible = if (showReceived) purchases else purchases.filter { !it.isReceived() }
+        val hiddenCount = purchases.size - visible.size
+        val mine = if (selectedPerson == "전체") visible else visible.filter { it.person == selectedPerson }
         val totalUsd = mine.sumOf { it.priceUsd }
         val totalKrw = mine.sumOf { if (it.priceKrw > 0) it.priceKrw else it.priceUsd * rate }
         findViewById<TextView>(R.id.personLabel).text =
             (if (selectedPerson == "전체") "전체" else selectedPerson) + " 합계 · " + mine.size + "건"
-        val allUsd = purchases.sumOf { it.priceUsd }
+        val allUsd = visible.sumOf { it.priceUsd }
         val perPerson = profiles.joinToString(" · ") { n ->
-            n + " $" + NumberFormat.getNumberInstance(Locale.US).format(purchases.filter { it.person == n }.sumOf { it.priceUsd })
+            n + " $" + NumberFormat.getNumberInstance(Locale.US).format(visible.filter { it.person == n }.sumOf { it.priceUsd })
         }
-        val onlineCount = purchases.count { it.channel == "온라인" }
-        val offlineCount = purchases.count { it.channel == "오프라인" }
+        val onlineCount = visible.count { it.channel == "온라인" }
+        val offlineCount = visible.count { it.channel == "오프라인" }
         findViewById<TextView>(R.id.allTotal).text =
             "전체 합계 USD " + NumberFormat.getNumberInstance(Locale.US).format(allUsd) +
-            "  (" + perPerson + ") · 온라인 " + onlineCount + "건 · 오프라인 " + offlineCount + "건"
+            "  (" + perPerson + ") · 온라인 " + onlineCount + "건 · 오프라인 " + offlineCount + "건" +
+            if (!showReceived && hiddenCount > 0) " · 수령완료 " + hiddenCount + "건 숨김" else ""
         findViewById<TextView>(R.id.totalUsd).text =
             "USD " + NumberFormat.getNumberInstance(Locale.US).format(totalUsd)
         findViewById<TextView>(R.id.totalKrw).text =
             "₩ " + NumberFormat.getNumberInstance(Locale.KOREA).format(totalKrw.toLong())
         findViewById<TextView>(R.id.rateText).text =
             "1 USD = " + NumberFormat.getNumberInstance(Locale.KOREA).format(rate.toLong()) + " KRW"
+        try {
+            findViewById<TextView>(R.id.syncStatus).text = AutoSync.statusText(this)
+        } catch (e: Exception) { }
 
         val cards = findViewById<LinearLayout>(R.id.storeCards)
         cards.removeAllViews()
