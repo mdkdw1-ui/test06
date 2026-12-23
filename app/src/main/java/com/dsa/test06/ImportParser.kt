@@ -25,14 +25,37 @@ object ImportParser {
         val priceRe = Regex("(?:US\\$|USD|\\$)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)", RegexOption.IGNORE_CASE)
         val items = mutableListOf<Purchase>()
         val seen = mutableSetOf<String>()
-        for (raw in text.lines()) {
-            val line = raw.trim()
+        val lines = text.lines().map { it.trim() }
+        val skipWords = listOf(
+            "주문번호", "주문일", "수령", "인도장", "인도", "출국", "항공편", "편명",
+            "결제", "할인", "적립금", "쿠폰", "상태", "주문완료", "상품준비",
+            "수량", "옵션", "브랜드", "교환권", "취소", "반품", "조회", "상세"
+        )
+        for ((idx, line) in lines.withIndex()) {
             if (line.length < 3) continue
             val m = priceRe.find(line) ?: continue
             val price = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: continue
             if (price <= 0) continue
             var name = line.replace(priceRe, "").replace(Regex("[|*·]"), " ")
                 .replace(Regex("\\s+"), " ").trim(' ', '-', ':')
+            // 주문내역 화면은 상품명과 가격이 다른 줄에 있는 경우가 많다.
+            // 같은 줄에 쓸 만한 이름이 없으면 위쪽 줄에서 상품명을 찾는다.
+            if (name.length < 2 || skipWords.any { name == it || name.startsWith(it) }) {
+                name = ""
+                var back = idx - 1
+                var steps = 0
+                while (back >= 0 && steps < 4) {
+                    val cand = lines[back]
+                    back--; steps++
+                    if (cand.length < 2) continue
+                    if (priceRe.containsMatchIn(cand)) continue
+                    if (Regex("^20\\d{2}[-./]").containsMatchIn(cand)) continue
+                    if (skipWords.any { cand.contains(it) }) continue
+                    if (cand.all { it.isDigit() || it in ".,-:/ " }) continue
+                    name = cand
+                    break
+                }
+            }
             if (name.length < 2) continue
             if (listOf("합계", "총액", "총금액", "결제금액", "TOTAL", "소계").any { name.contains(it, true) }) continue
             val key = name.lowercase() + "|" + price

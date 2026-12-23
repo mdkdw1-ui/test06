@@ -2,6 +2,8 @@ package com.dsa.test06
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -12,15 +14,39 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONObject
 import org.json.JSONTokener
 
+/**
+ * 면세점 로그인 화면.
+ * 로그인이 완료된 것을 감지하면 자동으로 주문내역(면세품 목록) 화면으로
+ * 이동해 목록을 읽어오고, 선택 확인 후 현재 사람 기준으로 추가한다.
+ * 사람별 세션 분리·암호화 저장은 PersonSessions가 그대로 담당한다.
+ */
 class StoreLoginActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var guide: TextView
     private var storeName = ""
     private var storeUrl = ""
     private var personId = ""
     private var personName = ""
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var checking = false
+    private var extracting = false
+    private var dialogShowing = false
+    private var autoNavCount = 0
+    private var lastAutoNavUrl = ""
+    private val autoExtractedUrls = mutableSetOf<String>()
+    private var autoExtractRetries = 0
+
+    // 주문내역으로 가는 링크 후보 (앞쪽일수록 우선)
+    private val orderLinkTexts = listOf(
+        "주문내역", "주문·취소내역", "주문/취소내역", "주문취소내역",
+        "구매내역", "쇼핑내역", "주문조회", "주문/배송조회", "교환권 조회", "교환권"
+    )
+    private val myLinkTexts = listOf("마이롯데", "마이신라", "마이현대", "마이페이지", "마이쇼핑", "MY")
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,13 +58,14 @@ class StoreLoginActivity : AppCompatActivity() {
             ?: Profiles.profileForName(this, personName).id
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val guide = TextView(this).apply {
-            text = personName + " 님 계정으로 " + storeName + " 로그인 후 마이페이지 > 주문내역 화면으로 이동한 뒤 아래 버튼을 누르세요. 로그인 세션은 " + personName + " 님 전용으로 분리해 이 앱 안에만 저장됩니다."
+        guide = TextView(this).apply {
+            text = personName + " 님 계정으로 " + storeName +
+                " 로그인하세요. 로그인이 끝나면 주문내역(면세품 목록)을 자동으로 확인해 가져옵니다."
             setPadding(32, 24, 32, 16)
         }
         val btn = Button(this).apply {
-            text = "이 화면에서 주문내역 가져오기"
-            setOnClickListener { extract() }
+            text = "이 화면에서 주문내역 가져오기 (수동)"
+            setOnClickListener { extract(auto = false) }
         }
         webView = WebView(this)
         webView.settings.javaScriptEnabled = true
@@ -50,6 +77,9 @@ class StoreLoginActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
                 PersonSessions.capture(this@StoreLoginActivity, personId, storeName, url)
+                // SPA는 늦게 그려지므로 두 번 확인한다
+                scheduleCheck(900)
+                scheduleCheck(2800)
             }
         }
         root.addView(guide)
@@ -69,36 +99,200 @@ class StoreLoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun extract() {
-        PersonSessions.capture(this, personId, storeName, webView.url)
-        Toast.makeText(this, "주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
-        webView.evaluateJavascript("document.body ? document.body.innerText : ''") { raw ->
-            val text = try {
-                JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
-            } catch (e: Exception) { "" }
-            val items = ImportParser.parse(text, storeName)
-            if (items.isEmpty()) {
-                AlertDialog.Builder(this).setTitle("가져오기")
-                    .setMessage("이 화면에서 구매 내역을 찾지 못했습니다. 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
-                    .setPositiveButton("확인", null).show()
-                return@evaluateJavascript
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun setGuide(msg: String) {
+        if (::guide.isInitialized) guide.text = msg
+    }
+
+    private fun scheduleCheck(delayMs: Long) {
+        handler.postDelayed({ checkPage() }, delayMs)
+    }
+
+    /** 현재 화면이 로그인 완료/주문내역인지 JS로 읽어 판단한다. */
+    private fun checkPage() {
+        if (isFinishing || checking || extracting || dialogShowing) return
+        if (!::webView.isInitialized) return
+        checking = true
+        val js = "(function(){try{" +
+            "var t=document.body?document.body.innerText:'';" +
+            "var links=[];var els=document.querySelectorAll('a,button');" +
+            "for(var i=0;i<els.length&&links.length<400;i++){var e=els[i];" +
+            "var txt=(e.innerText||e.textContent||'').replace(/\\s+/g,' ').trim();" +
+            "if(txt)links.push({t:txt.slice(0,40),h:e.href||''});}" +
+            "var pw=!!document.querySelector('input[type=password]');" +
+            "return JSON.stringify({url:location.href,text:t.slice(0,15000),links:links,pw:pw});" +
+            "}catch(e){return JSON.stringify({url:location.href,text:'',links:[],pw:false});}})()"
+        webView.evaluateJavascript(js) { raw ->
+            checking = false
+            if (isFinishing || extracting || dialogShowing) return@evaluateJavascript
+            val json = try {
+                val s = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                JSONObject(s)
+            } catch (e: Exception) { return@evaluateJavascript }
+            handleProbe(json)
+        }
+    }
+
+    private fun handleProbe(json: JSONObject) {
+        val url = json.optString("url")
+        val text = json.optString("text")
+        val hasPassword = json.optBoolean("pw")
+        val lowerUrl = url.lowercase()
+        val links = mutableListOf<Pair<String, String>>()
+        val arr = json.optJSONArray("links")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                links.add(o.optString("t") to o.optString("h"))
             }
-            showSelect(items)
+        }
+
+        val loginPage = hasPassword ||
+            lowerUrl.contains("login") || lowerUrl.contains("signin") ||
+            lowerUrl.contains("sign-in")
+        if (loginPage) {
+            // 로그인 화면에서는 자동 이동하지 않는다. 로그인 후 다시 감지한다.
+            autoNavCount = 0
+            lastAutoNavUrl = ""
+            setGuide(personName + " 님 계정으로 " + storeName +
+                " 로그인하세요. 로그인이 끝나면 주문내역(면세품 목록)을 자동으로 확인해 가져옵니다.")
+            return
+        }
+
+        val orderWords = listOf("주문내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
+        val hasOrderWord = orderWords.any { text.contains(it) }
+        val urlLooksOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
+            .any { lowerUrl.contains(it) }
+        val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
+
+        // 이미 주문내역 목록 화면이면 자동으로 읽어온다 (같은 주소는 한 번만)
+        if (hasOrderWord && (urlLooksOrder || text.contains("주문번호")) && hasPrice) {
+            if (url !in autoExtractedUrls) {
+                autoExtractedUrls.add(url)
+                autoExtractRetries = 0
+                setGuide("주문내역 화면을 찾았습니다. 면세품 목록을 자동으로 읽어오는 중...")
+                handler.postDelayed({ extract(auto = true) }, 1200)
+            }
+            return
+        }
+
+        val loggedIn = text.contains("로그아웃") ||
+            links.any { it.second.lowercase().contains("logout") } ||
+            (hasOrderWord && myLinkTexts.any { text.contains(it) }) ||
+            (urlLooksOrder && hasOrderWord)
+        if (!loggedIn) return
+
+        // 로그인 완료: 주문내역 링크로 자동 이동 (없으면 마이페이지 링크)
+        if (autoNavCount >= 4) {
+            setGuide("로그인은 됐지만 주문내역 화면을 자동으로 찾지 못했습니다. " +
+                "마이페이지 > 주문내역으로 이동한 뒤 아래 버튼을 눌러 주세요.")
+            return
+        }
+        val target = findLink(links, orderLinkTexts) ?: findLink(links, myLinkTexts)
+        if (target == null) {
+            setGuide("로그인 완료. 주문내역 링크를 찾는 중입니다. 잠시만 기다려 주세요...")
+            return
+        }
+        val (linkText, href) = target
+        if (href.isNotBlank() && !href.startsWith("javascript") && href != url && href != lastAutoNavUrl) {
+            autoNavCount++
+            lastAutoNavUrl = href
+            setGuide("로그인 완료. '" + linkText + "' 화면으로 자동 이동합니다...")
+            webView.loadUrl(href)
+        } else if (href != lastAutoNavUrl || autoNavCount == 0) {
+            // href가 없거나 같은 주소면 요소 클릭으로 이동 시도
+            autoNavCount++
+            lastAutoNavUrl = href
+            setGuide("로그인 완료. '" + linkText + "' 화면으로 자동 이동합니다...")
+            clickByText(linkText)
+        }
+    }
+
+    private fun findLink(
+        links: List<Pair<String, String>>,
+        texts: List<String>
+    ): Pair<String, String>? {
+        for (want in texts) {
+            // 정확히 같은 문구 우선, 그다음 포함
+            links.firstOrNull { it.first == want }?.let { return it }
+            links.firstOrNull {
+                it.first.contains(want) && it.first.length <= want.length + 6
+            }?.let { return it }
+        }
+        return null
+    }
+
+    private fun clickByText(linkText: String) {
+        val escaped = linkText.replace("\\", "\\\\").replace("'", "\\'")
+        val js = "(function(){var els=document.querySelectorAll('a,button');" +
+            "for(var i=0;i<els.length;i++){var t=(els[i].innerText||els[i].textContent||'')" +
+            ".replace(/\\s+/g,' ').trim();" +
+            "if(t==='" + escaped + "'){els[i].click();return true;}}" +
+            "for(var j=0;j<els.length;j++){var t2=(els[j].innerText||els[j].textContent||'')" +
+            ".replace(/\\s+/g,' ').trim();" +
+            "if(t2.indexOf('" + escaped + "')>=0&&t2.length<='" + escaped + "'.length+6)" +
+            "{els[j].click();return true;}}return false;})()"
+        webView.evaluateJavascript(js) { scheduleCheck(1500) }
+    }
+
+    private fun extract(auto: Boolean) {
+        if (extracting || dialogShowing) return
+        extracting = true
+        PersonSessions.capture(this, personId, storeName, webView.url)
+        if (!auto) Toast.makeText(this, "주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
+        // 지연 로딩 목록이 다 그려지게 아래로 스크롤한 뒤 읽는다
+        webView.evaluateJavascript(
+            "window.scrollTo(0, document.body ? document.body.scrollHeight : 0); true"
+        ) {
+            handler.postDelayed({
+                webView.evaluateJavascript("document.body ? document.body.innerText : ''") { raw ->
+                    extracting = false
+                    if (isFinishing) return@evaluateJavascript
+                    val text = try {
+                        JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                    } catch (e: Exception) { "" }
+                    val items = ImportParser.parse(text, storeName)
+                    if (items.isEmpty()) {
+                        if (auto && autoExtractRetries < 2) {
+                            autoExtractRetries++
+                            handler.postDelayed({ extract(auto = true) }, 2000)
+                        } else if (auto) {
+                            setGuide("주문내역 화면에서 면세품을 자동으로 읽지 못했습니다. " +
+                                "목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
+                        } else {
+                            AlertDialog.Builder(this).setTitle("가져오기")
+                                .setMessage("이 화면에서 구매 내역을 찾지 못했습니다. 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
+                                .setPositiveButton("확인", null).show()
+                        }
+                        return@evaluateJavascript
+                    }
+                    showSelect(items)
+                }
+            }, 800)
         }
     }
 
     private fun showSelect(items: List<Purchase>) {
         val existing = PurchaseStore.load(this)
-        val labels = items.map {
-            val dup = existing.any { e -> e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name }
-            (if (dup) "[이미 있음] " else "") + it.name + "  $" + it.priceUsd
-        }.toTypedArray()
-        val checked = BooleanArray(items.size) { i ->
-            existing.none { e -> e.orderNo.isNotBlank() && e.orderNo == items[i].orderNo && e.name == items[i].name }
+        fun isDup(it: Purchase): Boolean = existing.any { e ->
+            e.person == personName && e.store == it.store &&
+                ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
+                    (e.name == it.name && e.priceUsd == it.priceUsd))
         }
-        AlertDialog.Builder(this).setTitle("추가할 구매 건 선택")
+        val labels = items.map {
+            (if (isDup(it)) "[이미 있음] " else "") + it.name + "  $" + it.priceUsd
+        }.toTypedArray()
+        val checked = BooleanArray(items.size) { i -> !isDup(items[i]) }
+        dialogShowing = true
+        AlertDialog.Builder(this)
+            .setTitle(personName + " 님 " + storeName + " 면세품 " + items.size + "건")
             .setMultiChoiceItems(labels, checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("선택 추가") { _, _ ->
+                dialogShowing = false
                 val add = items.filterIndexed { i, _ -> checked[i] }
                 add.forEach { it.person = personName }
                 existing.addAll(add)
@@ -106,9 +300,19 @@ class StoreLoginActivity : AppCompatActivity() {
                 Toast.makeText(this, add.size.toString() + "건 추가했습니다", Toast.LENGTH_SHORT).show()
                 finish()
             }
-            .setNegativeButton("취소", null).show()
+            .setNegativeButton("취소") { _, _ ->
+                // 취소하면 같은 화면에서 자동으로 다시 열지 않는다 (수동 버튼은 가능)
+                dialogShowing = false
+                setGuide("자동 가져오기를 취소했습니다. 다시 가져오려면 아래 버튼을 눌러 주세요.")
+            }
+            .setOnCancelListener {
+                dialogShowing = false
+                setGuide("자동 가져오기를 취소했습니다. 다시 가져오려면 아래 버튼을 눌러 주세요.")
+            }
+            .show()
     }
 
+    @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
     }
