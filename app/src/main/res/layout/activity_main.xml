@@ -15,6 +15,8 @@ app:title="면세점 수령 관리" />
 <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
 <com.google.android.material.chip.ChipGroup android:id="@+id/personGroup" android:layout_width="wrap_content" android:layout_height="wrap_content" app:singleSelection="true" />
 </HorizontalScrollView>
+<com.google.android.material.button.MaterialButton android:id="@+id/loginButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="🔐 면세점 로그인 (선택한 사람 계정)" android:textSize="16sp" />
+<com.google.android.material.button.MaterialButton android:id="@+id/scanButton" style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="🧾 영수증 스캔" />
 <TextView android:id="@+id/personLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="사람 1 합계" android:textSize="13sp" />
 <TextView android:id="@+id/totalUsd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="USD 0" android:textSize="28sp" android:textStyle="bold" />
 

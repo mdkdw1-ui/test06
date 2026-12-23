@@ -137,6 +137,14 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("취소", null).show()
     }
 
+    private fun updateLoginButton() {
+        try {
+            findViewById<com.google.android.material.button.MaterialButton>(R.id.loginButton).text =
+                if (selectedPerson == "전체") "🔐 면세점 로그인 (사람 선택 후 로그인)"
+                else "🔐 " + selectedPerson + " 님 면세점 로그인"
+        } catch (e: Exception) { }
+    }
+
     private fun showLoginChoice() {
         // 전체 보기 중이면 누구 계정으로 로그인할지 먼저 고른다 (사람별 세션 분리)
         if (selectedPerson == "전체") {
@@ -274,6 +282,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        findViewById<com.google.android.material.button.MaterialButton>(R.id.loginButton)
+            .setOnClickListener { showLoginChoice() }
+        findViewById<com.google.android.material.button.MaterialButton>(R.id.scanButton)
+            .setOnClickListener { showScanChoice() }
         profiles = Profiles.load(this)
         selectedPerson = Profiles.selected(this)
         if (selectedPerson != "전체" && selectedPerson !in profiles) selectedPerson = profiles[0]
@@ -393,6 +405,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refresh() {
+        updateLoginButton()
         val rate = RateRepo.rate
         val mine = if (selectedPerson == "전체") purchases else purchases.filter { it.person == selectedPerson }
         val totalUsd = mine.sumOf { it.priceUsd }

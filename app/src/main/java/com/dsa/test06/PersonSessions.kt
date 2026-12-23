@@ -1,18 +1,29 @@
 package com.dsa.test06
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 사람별 면세점 로그인 세션 분리.
+ * 사람별 면세점 로그인 세션 분리 + 로컬 암호화 저장.
+ * 쿠키는 Android Keystore의 AES-GCM 키로 암호화해서만 저장한다(평문 저장 없음).
+ * 키는 기기 밖으로 나가지 않으며, 백업에서도 이 파일은 제외된다.
  * Android WebView 쿠키는 앱 전체 공용이라, 사람을 바꿀 때 쿠키를 비우고
  * 그 사람·면세점 기준으로 저장해 둔 쿠키만 복원한다.
- * 쿠키는 이 기기 앱 내부 저장소에만 둔다.
  */
 object PersonSessions {
     private const val PREF = "person_sessions"
+    private const val KEY_ALIAS = "test06_session_key"
+    private const val PREFIX = "enc1:"
 
     private val storeDomains = mapOf(
         "롯데면세점" to listOf("kor.lottedfs.com", "lottedfs.com"),
@@ -23,7 +34,56 @@ object PersonSessions {
 
     private fun key(personId: String, storeName: String) = personId + "|" + storeName
 
-    /** 현재 WebView 쿠키를 이 사람·면세점 세션으로 저장한다. */
+    private fun secretKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    private fun encrypt(plain: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val iv = cipher.iv
+        val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        return PREFIX + Base64.encodeToString(iv + ct, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(stored: String): String? {
+        if (!stored.startsWith(PREFIX)) return null
+        return try {
+            val raw = Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
+            val iv = raw.copyOfRange(0, 12)
+            val ct = raw.copyOfRange(12, raw.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (e: Exception) { null }
+    }
+
+    /** 암호화된 값을 읽는다. 옛 평문 값이 있으면 읽는 즉시 암호화해 다시 저장한다. */
+    private fun readEncrypted(context: Context, k: String): String? {
+        val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val stored = prefs.getString(k, null) ?: return null
+        if (stored.startsWith(PREFIX)) return decrypt(stored)
+        // 구버전 평문 -> 암호화 마이그레이션
+        try { prefs.edit().putString(k, encrypt(stored)).apply() } catch (e: Exception) { }
+        return stored
+    }
+
+    private fun writeEncrypted(context: Context, k: String, plain: String) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString(k, encrypt(plain)).apply()
+    }
+
+    /** 현재 WebView 쿠키를 이 사람·면세점 세션으로 암호화해 저장한다. */
     fun capture(context: Context, personId: String, storeName: String, currentUrl: String?) {
         if (personId.isBlank()) return
         val cm = CookieManager.getInstance()
@@ -39,22 +99,16 @@ object PersonSessions {
             if (!cookie.isNullOrBlank()) obj.put(d, cookie)
         }
         if (obj.length() == 0) return
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-            .putString(key(personId, storeName), obj.toString()).apply()
+        try { writeEncrypted(context, key(personId, storeName), obj.toString()) } catch (e: Exception) { }
     }
 
-    /**
-     * 다른 사람 세션이 섞이지 않게 쿠키를 비우고, 이 사람 세션만 복원한 뒤 onReady를 부른다.
-     * 직전 사용자와 다른 사람이면 localStorage(WebStorage)도 비워 토큰이 넘어가지 않게 한다.
-     */
     fun restore(context: Context, personId: String, storeName: String, onReady: () -> Unit) {
-        val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-        val lastPerson = prefs.getString("last_person", "")
+        val lastPerson = readEncrypted(context, "last_person") ?: ""
         if (lastPerson != personId) {
             try { WebStorage.getInstance().deleteAllData() } catch (e: Exception) { }
         }
-        prefs.edit().putString("last_person", personId).apply()
-        val raw = prefs.getString(key(personId, storeName), null)
+        try { writeEncrypted(context, "last_person", personId) } catch (e: Exception) { }
+        val raw = readEncrypted(context, key(personId, storeName))
         val cm = CookieManager.getInstance()
         cm.removeAllCookies {
             if (raw != null) {
