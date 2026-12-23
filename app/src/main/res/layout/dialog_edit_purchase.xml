@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content">
+
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp">
+
+<EditText android:id="@+id/editName" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="상품명" />
+
+<EditText android:id="@+id/editStore" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="면세점 (롯데/신라/신세계/현대 등)" />
+
+<EditText android:id="@+id/editOrder" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="주문번호" />
+
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+
+<EditText android:id="@+id/editQty" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:hint="수량" android:inputType="number" />
+
+<EditText android:id="@+id/editUsd" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2" android:hint="가격(USD)" android:inputType="numberDecimal" />
+
+<EditText android:id="@+id/editKrw" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2" android:hint="가격(KRW)" android:inputType="number" />
+</LinearLayout>
+
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+
+<EditText android:id="@+id/editPickup" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:hint="수령일 (YYYY-MM-DD)" />
+
+<Button android:id="@+id/btnPickup" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="선택" />
+</LinearLayout>
+
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+
+<EditText android:id="@+id/editPurchase" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:hint="구매일 (YYYY-MM-DD)" />
+
+<Button android:id="@+id/btnPurchase" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="선택" />
+</LinearLayout>
+
+<EditText android:id="@+id/editFlight" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="편명" />
+
+<EditText android:id="@+id/editLocation" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="인도장 위치" />
+
+<EditText android:id="@+id/editMemo" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="top" android:hint="메모" android:minLines="2" />
+</LinearLayout>
+</ScrollView>

@@ -1,16 +1,81 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/rootLayout"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="24dp">
 
-    <TextView
-        android:id="@+id/titleText"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="면세픔 수령확인"
-        android:textAppearance="?attr/textAppearanceHeadlineMedium" />
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/rootLayout" android:layout_width="match_parent" android:layout_height="match_parent">
+
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+
+<com.google.android.material.appbar.MaterialToolbar
+android:id="@+id/toolbar"
+android:layout_width="match_parent"
+android:layout_height="?attr/actionBarSize"
+app:title="면세점 수령 관리" />
+
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingTop="8dp">
+
+<TextView android:id="@+id/totalUsd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="USD 0" android:textSize="28sp" android:textStyle="bold" />
+
+<TextView android:id="@+id/totalKrw" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="₩ 0" android:textSize="20sp" />
+
+<TextView android:id="@+id/rateText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1 USD = 1350 KRW" android:textSize="12sp" />
+
+<HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:scrollbars="none">
+
+<LinearLayout android:id="@+id/storeCards" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" />
+</HorizontalScrollView>
+
+<EditText android:id="@+id/searchInput" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:hint="검색 (상품명, 면세점, 주문번호, 편명)" android:imeOptions="actionSearch" android:inputType="text" android:maxLines="1" />
+
+<com.google.android.material.chip.ChipGroup
+android:id="@+id/sortGroup"
+android:layout_width="match_parent"
+android:layout_height="wrap_content"
+app:selectionRequired="true"
+app:singleSelection="true">
+
+<com.google.android.material.chip.Chip
+android:id="@+id/chipPickup"
+style="@style/Widget.Material3.Chip.Filter"
+android:layout_width="wrap_content"
+android:layout_height="wrap_content"
+android:checked="true"
+android:text="수령일순" />
+
+<com.google.android.material.chip.Chip
+android:id="@+id/chipPurchase"
+style="@style/Widget.Material3.Chip.Filter"
+android:layout_width="wrap_content"
+android:layout_height="wrap_content"
+android:text="구매일순" />
+
+<com.google.android.material.chip.Chip
+android:id="@+id/chipAmount"
+style="@style/Widget.Material3.Chip.Filter"
+android:layout_width="wrap_content"
+android:layout_height="wrap_content"
+android:text="금액순" />
+</com.google.android.material.chip.ChipGroup>
 </LinearLayout>
+
+<FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+
+<androidx.recyclerview.widget.RecyclerView
+android:id="@+id/recycler"
+android:layout_width="match_parent"
+android:layout_height="match_parent"
+android:clipToPadding="false"
+android:paddingHorizontal="12dp"
+android:paddingBottom="88dp" />
+
+<TextView android:id="@+id/emptyText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:text="구매 내역이 없습니다\n+ 버튼으로 추가하세요" android:textAlignment="center" android:visibility="gone" />
+</FrameLayout>
+</LinearLayout>
+
+<com.google.android.material.floatingactionbutton.FloatingActionButton
+android:id="@+id/fab"
+android:layout_width="wrap_content"
+android:layout_height="wrap_content"
+android:layout_gravity="bottom|end"
+android:layout_margin="16dp"
+android:contentDescription="추가"
+app:srcCompat="@android:drawable/ic_menu_add" />
+</FrameLayout>
