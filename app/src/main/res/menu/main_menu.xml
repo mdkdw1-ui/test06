@@ -1,17 +1,1 @@
 <?xml version="1.0" encoding="utf-8"?><menu xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"> <item android:id="@+id/action_phones" android:title="면세점 고객센터" app:showAsAction="never" /> <item android:id="@+id/action_export" android:title="JSON 내보내기" app:showAsAction="never" /> <item android:id="@+id/action_import" android:title="JSON 가져오기" app:showAsAction="never" /> <item android:id="@+id/action_update" android:title="업데이트 확인" app:showAsAction="never" /> </menu> ===END===
-
-새 앱 "면세점 수령 관리"를 구현했습니다. 주요 기능:
-
-상단 총 구매금액(USD/KRW) + 실시간 환율 표시
-
-면세점별 요약 카드 (HorizontalScrollView)
-
-수령일별 그룹 목록 (오늘 강조/과거 흐림)
-
-검색 + 정렬(수령일/구매일/금액)
-
-상세 편집 다이얼로그 (상품명/면세점/주문번호/수량/가격/수령일/구매일/편명/인도장/메모)
-
-FAB 추가, 고객센터 tel: 연결, JSON 백업/복원, 업데이트 확인
-
-시스템 인셋 여백 적용으로 하단 버튼 겹침 방지
