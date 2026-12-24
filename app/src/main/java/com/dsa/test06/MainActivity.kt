@@ -280,13 +280,7 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_phones -> { showPhones(); true }
                 R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
-                R.id.action_sync -> {
-                    toast("면세점 주문내역 자동 동기화 중...")
-                    AutoSync.syncAll(this) {
-                        purchases = PurchaseStore.load(this); refresh(); toast("자동 동기화 완료")
-                    }
-                    true
-                }
+                R.id.action_sync -> { runManualSync(); true }
                 R.id.action_received -> {
                     showReceived = !showReceived
                     item.title = if (showReceived) "수령완료 숨기기" else "수령완료 보기"
@@ -303,6 +297,7 @@ class MainActivity : AppCompatActivity() {
             .setOnClickListener { showLoginChoice() }
         findViewById<com.google.android.material.button.MaterialButton>(R.id.scanButton)
             .setOnClickListener { showScanChoice() }
+        findViewById<TextView>(R.id.syncStatus).setOnClickListener { runManualSync() }
         profiles = Profiles.load(this)
         selectedPerson = Profiles.selected(this)
         if (selectedPerson != "전체" && selectedPerson !in profiles) selectedPerson = profiles[0]
@@ -663,6 +658,26 @@ class MainActivity : AppCompatActivity() {
                 OracleSync.saveConfig(this, urlInput.text.toString(), tokenInput.text.toString())
             }
             .show()
+    }
+
+    private fun runManualSync() {
+        if (AutoSync.isRunning()) {
+            toast("이미 동기화 중입니다")
+            return
+        }
+        toast("저장된 로그인으로 면세점 확인 중...")
+        AutoSync.syncAll(this) {
+            purchases = PurchaseStore.load(this)
+            PickupReminder.checkAndNotify(this, force = false)
+            refresh()
+            val report = AutoSync.lastReport(this).ifBlank { AutoSync.statusText(this) }
+            AlertDialog.Builder(this)
+                .setTitle("자동 동기화 결과")
+                .setMessage(report)
+                .setPositiveButton("확인", null)
+                .show()
+        }
+        refresh()
     }
 
     private fun checkUpdate() {

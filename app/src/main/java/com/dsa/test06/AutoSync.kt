@@ -30,11 +30,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * 저장된 사람별 로그인 세션으로 각 면세점 주문내역을 백그라운드에서
- * 자동으로 가져와 로컬 저장(DB)에 반영한다. 서버 스크래핑은 하지 않고
- * 폰 안 WebView로만 읽는다. 하루 1회 WorkManager + 앱 실행 시 확인.
- */
 object AutoSync {
     val stores = listOf(
         "롯데면세점" to "https://kor.lottedfs.com",
@@ -46,6 +41,25 @@ object AutoSync {
     private const val PREF = "auto_sync"
     private val running = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
+
+    fun isRunning(): Boolean = running.get()
+
+    fun saveOrderUrl(context: Context, personId: String, store: String, url: String?) {
+        if (url.isNullOrBlank()) return
+        val lower = url.lowercase()
+        if (lower.contains("login") || lower.contains("signin")) return
+        val looksOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
+            .any { lower.contains(it) }
+        if (!looksOrder) return
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString("order_url|$personId|$store", url)
+            .apply()
+    }
+
+    private fun getStartUrl(context: Context, personId: String, store: String, fallback: String): String =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .getString("order_url|$personId|$store", null)
+            ?.takeIf { it.startsWith("http") } ?: fallback
 
     fun scheduleDaily(context: Context) {
         try {
@@ -62,26 +76,44 @@ object AutoSync {
     fun lastSyncMs(context: Context): Long =
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong("last", 0L)
 
+    fun lastReport(context: Context): String =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("report", "") ?: ""
+
+    fun savedSessionSummary(context: Context): String {
+        val list = mutableListOf<String>()
+        for (p in Profiles.loadProfiles(context)) {
+            val s = stores.filter { PersonSessions.hasSession(context, p.id, it.first) }
+                .map { it.first.removeSuffix("면세점") }
+            if (s.isNotEmpty()) list.add("${p.name}(${s.joinToString(",")})")
+        }
+        return if (list.isEmpty()) "저장된 로그인 없음" else list.joinToString(" · ")
+    }
+
     fun statusText(context: Context): String {
         val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         val last = p.getLong("last", 0L)
         val expired = p.getString("expired", "") ?: ""
         val msg = p.getString("msg", "") ?: ""
         val sb = StringBuilder()
+        if (running.get()) {
+            sb.append("동기화 진행 중... · ").append(savedSessionSummary(context))
+            return sb.toString()
+        }
         if (last > 0) {
-            sb.append("자동 동기화: ")
+            sb.append("동기화: ")
                 .append(SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(Date(last)))
             if (msg.isNotBlank()) sb.append(" · ").append(msg)
         } else {
-            sb.append("자동 동기화: 면세점 로그인 한 번이면 하루 1회·앱 실행 시 자동으로 가져옵니다")
+            sb.append("동기화: 아직 실행 전")
         }
-        if (expired.isNotBlank()) sb.append("\n⚠ 로그인 만료: ").append(expired).append(" — 다시 로그인해 주세요")
+        sb.append("  |  ").append(savedSessionSummary(context))
+        if (expired.isNotBlank()) sb.append("\n⚠ 로그인 만료: ").append(expired).append(" — 다시 로그인하세요")
         return sb.toString()
     }
 
-    /** 앱 실행 시: 마지막 동기화가 1시간 넘었으면 자동 확인 (force면 무조건) */
+    /** 앱 실행 시: 10분 넘었으면 자동 확인 (force=true면 즉시 실행) */
     fun syncOnLaunch(context: Context, force: Boolean = false, onDone: (() -> Unit)? = null) {
-        if (!force && System.currentTimeMillis() - lastSyncMs(context) < 60 * 60 * 1000L) {
+        if (!force && System.currentTimeMillis() - lastSyncMs(context) < 10 * 60 * 1000L) {
             onDone?.invoke(); return
         }
         syncAll(context, onDone)
@@ -100,36 +132,48 @@ object AutoSync {
         }
         if (combos.isEmpty()) {
             running.set(false)
-            saveStatus(app, "로그인 저장된 면세점 없음", "")
-            onDone?.invoke(); return
+            saveStatus(app, "로그인 저장된 면세점 없음", "", "먼저 사람 칩을 고른 뒤 [면세점 로그인]으로 한 번 로그인해 주세요.")
+            handler.post { onDone?.invoke() }
+            return
         }
         var added = 0; var updated = 0
         val expired = mutableListOf<String>()
+        val lines = mutableListOf<String>()
         var idx = 0
         fun next() {
             if (idx >= combos.size) {
                 running.set(false)
-                val msg = "새 " + added + "건 · 갱신 " + updated + "건"
-                saveStatus(app, msg, expired.joinToString(", "))
+                val msg = "새 ${added}건 · 갱신 ${updated}건"
+                saveStatus(app, msg, expired.joinToString(", "), lines.joinToString("\n"))
                 if (expired.isNotEmpty()) notifyExpired(app, expired)
                 handler.post { onDone?.invoke() }
                 return
             }
-            val (profile, store, url) = combos[idx++]
-            syncOne(app, profile, store, url) { result, a, u ->
+            val (profile, store, homeUrl) = combos[idx++]
+            val startUrl = getStartUrl(app, profile.id, store, homeUrl)
+            syncOne(app, profile, store, startUrl) { result, a, u, note ->
                 added += a; updated += u
-                if (result == "expired") expired.add(profile.name + " " + store)
+                val label = when (result) {
+                    "ok" -> "성공 (새 $a · 갱신 $u)"
+                    "empty" -> "주문 0건 또는 인식 실패"
+                    "expired" -> "로그인 만료 (재로그인 필요)"
+                    "timeout" -> "시간초과"
+                    else -> result
+                }
+                lines.add("${profile.name} · $store: $label" + if (note.isNotBlank()) "\n  $note" else "")
+                if (result == "expired") expired.add("${profile.name} $store")
                 next()
             }
         }
         handler.post { next() }
     }
 
-    private fun saveStatus(context: Context, msg: String, expired: String) {
+    private fun saveStatus(context: Context, msg: String, expired: String, report: String) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putLong("last", System.currentTimeMillis())
             .putString("msg", msg)
             .putString("expired", expired)
+            .putString("report", report)
             .apply()
     }
 
@@ -149,7 +193,7 @@ object AutoSync {
             val n = NotificationCompat.Builder(context, "sync")
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentTitle("면세점 로그인 만료")
-                .setContentText(expired.joinToString(", ") + " 다시 로그인하면 자동 동기화가 이어집니다")
+                .setContentText(expired.joinToString(", ") + " 다시 로그인해 주세요")
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
@@ -166,31 +210,43 @@ object AutoSync {
     @SuppressLint("SetJavaScriptEnabled")
     private fun syncOne(
         context: Context, profile: Profile, store: String, url: String,
-        done: (String, Int, Int) -> Unit
+        done: (String, Int, Int, String) -> Unit
     ) {
         var finished = false
         var navCount = 0
         var lastNav = ""
+        var lastSeenUrl = url
         var extracting = false
         var loginSeen = 0
-        // 온라인/오프라인 탭을 모두 눌러 각각 읽는 수집 상태
         val tabQueue = ArrayDeque<String>()
         val collectedItems = mutableListOf<Purchase>()
         var currentTab = ""
         var tabsFound = false
         lateinit var web: WebView
-        fun finish(result: String, a: Int = 0, u: Int = 0) {
+
+        fun finish(result: String, a: Int = 0, u: Int = 0, note: String = "") {
             if (finished) return
             finished = true
-            try { PersonSessions.capture(context, profile.id, store, web.url) } catch (e: Exception) { }
+            try {
+                val curUrl = web.url ?: lastSeenUrl
+                PersonSessions.capture(context, profile.id, store, curUrl)
+                if (result == "ok") saveOrderUrl(context, profile.id, store, curUrl)
+            } catch (e: Exception) { }
             try { web.stopLoading(); web.destroy() } catch (e: Exception) { }
-            done(result, a, u)
+            done(result, a, u, note)
         }
-        // 한 면세점당 최대 100초 (온라인·오프라인 탭을 모두 읽는다)
-        handler.postDelayed({ finish(if (loginSeen > 0) "expired" else "timeout") }, 100000)
+
+        // 면세점당 최대 55초
+        handler.postDelayed({
+            val shortUrl = lastSeenUrl.take(70)
+            finish(if (loginSeen > 0) "expired" else "timeout", note = "중단 URL: $shortUrl")
+        }, 55000)
 
         fun finishCollect() {
-            if (collectedItems.isEmpty()) { finish("empty"); return }
+            if (collectedItems.isEmpty()) {
+                finish("empty", note = "확인 URL: ${lastSeenUrl.take(70)}")
+                return
+            }
             val (a, u) = merge(context, profile.name, store, collectedItems.toList())
             finish("ok", a, u)
         }
@@ -215,7 +271,6 @@ object AutoSync {
             if (finished) return@nextTab
             if (tabQueue.isEmpty()) {
                 if (!tabsFound && collectedItems.isEmpty()) {
-                    // 탭이 없는 화면: 현재 화면을 기존 방식으로 한 번 읽는다
                     currentTab = ""
                     readCurrentTab()
                 } else {
@@ -267,6 +322,7 @@ object AutoSync {
                     JSONObject(s)
                 } catch (e: Exception) { return@evaluateJavascript }
                 val cur = json.optString("url")
+                if (cur.isNotBlank()) lastSeenUrl = cur
                 val text = json.optString("text")
                 val lower = cur.lowercase()
                 val links = mutableListOf<Pair<String, String>>()
@@ -280,7 +336,7 @@ object AutoSync {
                     lower.contains("signin") || lower.contains("sign-in")
                 if (loginPage) {
                     loginSeen++
-                    if (loginSeen >= 2) finish("expired")
+                    if (loginSeen >= 2) finish("expired", note = "로그인 화면 감지")
                     return@evaluateJavascript
                 }
                 val orderWords = listOf("주문내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
@@ -288,11 +344,11 @@ object AutoSync {
                 val urlOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
                     .any { lower.contains(it) }
                 val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
-                // 온라인 탭이 비어 가격이 없어도 탭이 있으면 수집한다
                 val hasTabs = text.contains("온라인") && text.contains("오프라인")
                 if (hasOrder && (urlOrder || text.contains("주문번호")) &&
                     (hasPrice || hasTabs || text.contains("면세품"))) {
-                    handler.postDelayed({ extract() }, 1200)
+                    saveOrderUrl(context, profile.id, store, cur)
+                    handler.postDelayed({ extract() }, 1000)
                     return@evaluateJavascript
                 }
                 val loggedIn = text.contains("로그아웃") ||
@@ -313,7 +369,9 @@ object AutoSync {
         web = WebView(context)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
-        // 화면에 붙이지 않아도 innerText가 읽히게 크기를 잡아준다
+        web.settings.javaScriptCanOpenWindowsAutomatically = true
+        val ua = web.settings.userAgentString ?: ""
+        if (ua.contains("; wv")) web.settings.userAgentString = ua.replace("; wv", "")
         web.measure(
             android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
             android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
@@ -324,10 +382,11 @@ object AutoSync {
         web.webChromeClient = WebChromeClient()
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, u: String?) {
+                if (!u.isNullOrBlank()) lastSeenUrl = u
                 CookieManager.getInstance().flush()
                 PersonSessions.capture(context, profile.id, store, u)
                 handler.postDelayed({ probe() }, 900)
-                handler.postDelayed({ probe() }, 2800)
+                handler.postDelayed({ probe() }, 2600)
             }
         }
         PersonSessions.restore(context, profile.id, store) { web.loadUrl(url) }
@@ -415,7 +474,6 @@ object AutoSync {
                 }
             }
             sb.append("===FULL===\n").append(json.optString("text"))
-            // 탭을 눌러 읽은 경우 구분은 탭 기준, 탭이 없으면 기존 판정
             done(
                 if (tab.isNotBlank()) ImportParser.parse(
                     sb.toString(), store, channelHint = tab, forceChannel = true
@@ -424,7 +482,6 @@ object AutoSync {
         }
     }
 
-    /** 가져온 목록을 로컬 저장에 반영: 새 건 추가, 기존 건 상태·수령일 등 갱신 */
     fun merge(context: Context, personName: String, store: String, items: List<Purchase>): Pair<Int, Int> {
         val existing = PurchaseStore.load(context)
         var added = 0; var updated = 0
@@ -467,7 +524,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
     override fun doWork(): Result {
         val latch = CountDownLatch(1)
         AutoSync.syncAll(applicationContext) { latch.countDown() }
-        // 사람·면세점 조합 수만큼 여유 있게 기다린다 (최대 9분)
         latch.await(9, TimeUnit.MINUTES)
         return Result.success()
     }

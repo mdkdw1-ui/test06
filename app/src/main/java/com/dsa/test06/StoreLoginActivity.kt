@@ -433,6 +433,7 @@ class StoreLoginActivity : AppCompatActivity() {
                 dialogShowing = false
                 val add = items.filterIndexed { i, _ -> checked[i] }
                 add.forEach { it.person = personName }
+                AutoSync.saveOrderUrl(this, personId, storeName, webView.url)
                 existing.addAll(add)
                 PurchaseStore.save(this, existing)
                 Toast.makeText(this, add.size.toString() + "건 추가했습니다", Toast.LENGTH_SHORT).show()
