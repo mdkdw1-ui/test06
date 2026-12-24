@@ -52,6 +52,19 @@ object ImportParser {
         return p.name.length <= 2 && p.brand.isBlank()
     }
 
+    /**
+     * 이미 저장된 가짜 항목 정리용(좁게 본다).
+     * 신세계 주문내역 팝업/안내 카드("SSGDF서비스 - 마이픽 $1")가
+     * 예전 버전에서 저장된 경우만 지우고, 사용자가 직접 넣은
+     * 일반 상품은 건드리지 않는다.
+     */
+    fun isStoredJunk(p: Purchase): Boolean {
+        val n = (p.brand + " " + p.name).lowercase().replace(Regex("\\s+"), "")
+        if (n.contains("ssgdf") || n.contains("마이픽") || n.contains("mypick")) return true
+        return p.priceUsd in 0.01..1.0 && p.priceKrw <= 0 &&
+            (n.contains("서비스") || n.contains("카테고리"))
+    }
+
     fun detectStore(text: String, hint: String = ""): String {
         if (hint.isNotBlank()) return hint
         for (i in stores.indices) if (text.contains(storeKeys[i])) return stores[i]
@@ -96,7 +109,7 @@ object ImportParser {
             val items = dedupe(blocks.mapNotNull { parseBlock(it, ctx) }).filterNot { isJunkItem(it) }
             val named = items.count { it.name.isNotBlank() && !it.name.endsWith("구매") }
             if (items.isNotEmpty() && named >= (items.size + 1) / 2) return items.take(50)
-            val plain = parsePlain(full, ctx)
+            val plain = parsePlain(full, ctx).filterNot { isJunkItem(it) }
             if (plain.count { it.name.isNotBlank() } > named) return plain
             if (items.isNotEmpty()) return items.take(50)
             return plain
@@ -232,7 +245,8 @@ object ImportParser {
         val total = usdRe.findAll(text).mapNotNull {
             it.groupValues[1].replace(",", "").toDoubleOrNull()
         }.maxOrNull()
-        if (total != null && total > 0) {
+        // $1짜리 서비스 안내(마이픽 등)만 있는 화면은 주문이 아니다
+        if (total != null && total > 1.0) {
             return listOf(Purchase(
                 id = UUID.randomUUID().toString(),
                 name = if (ctx.store.isNotBlank()) ctx.store + " 구매 (상품명 미확인)" else "면세점 구매 (상품명 미확인)",
