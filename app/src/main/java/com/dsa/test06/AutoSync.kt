@@ -711,6 +711,8 @@ object AutoSync {
                     if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
                     c.optString("meta").takeIf { it.isNotBlank() }?.let { sb.append("ORDERMETA: ").append(it).append("\n") }
                     if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
+                    val lnk = c.optString("link")
+                    if (lnk.isNotBlank()) sb.append("LINK: ").append(lnk).append("\n")
                     sb.append(c.optString("text")).append("\n")
                 }
             }

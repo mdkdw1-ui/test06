@@ -166,4 +166,145 @@ class PurchaseMergerTest {
         assertFalse(ImportParser.sanitizeStored(existing, today))
         assertEquals("2026-12-01", existing[0].pickupDate)
     }
+
+    // ---- v1.24: 수령완료로 숨었던 주문완료 건 교정 ----
+
+    @Test
+    fun staleReceivedWithoutManualFlagIsReplacedByServerOrderStatus() {
+        // 예전 버그/잘못된 매칭으로 수령완료로 저장된 기록(수동 토글 표시 없음)
+        val existing = mutableListOf(
+            Purchase(id = "a", name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526122216700002", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-12-22", pickupDate = "2027-02-15", flightNo = "MU268",
+                departureTime = "16:05", location = "명동점", status = "수령완료", person = "박현주")
+        )
+        val incoming = listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526122216700002", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-12-22", pickupDate = "2027-02-15", flightNo = "MU268",
+                departureTime = "16:05", location = "명동점", status = "주문완료")
+        )
+        val result = PurchaseMerger.merge(existing, "박현주", "신세계면세점", incoming, today)
+        assertEquals(1, existing.size)
+        assertEquals(1, result.updated)
+        assertEquals("주문완료", existing[0].status)
+        assertTrue(existing[0].isPendingPickup())
+    }
+
+    @Test
+    fun staleArrivedStatusIsAlsoCorrectedByServerOrderStatus() {
+        // 교환권번호가 없는 인도완료 카드가 같은 상품명·가격의 대기 주문을 덮어썼던 경우도 서버 상태로 되돌린다
+        val existing = mutableListOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526122216700002", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-12-22", pickupDate = "2027-02-15", status = "인도완료", person = "박현주")
+        )
+        val incoming = listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526122216700002", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-12-22", pickupDate = "2027-02-15", status = "주문완료")
+        )
+        PurchaseMerger.merge(existing, "박현주", "신세계면세점", incoming, today)
+        assertEquals("주문완료", existing[0].status)
+        assertTrue(existing[0].isPendingPickup())
+    }
+
+    @Test
+    fun manualToggleStatusIsProtectedFromServerSync() {
+        // 사용자가 원형 체크로 직접 수령완료 처리한 기록은 서버가 아직 주문완료라도 유지한다
+        val existing = mutableListOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526122216700002", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-12-22", pickupDate = "2027-02-15", status = "수령완료",
+                manualStatus = true, person = "박현주")
+        )
+        val incoming = listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526122216700002", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-12-22", pickupDate = "2027-02-15", status = "주문완료")
+        )
+        val result = PurchaseMerger.merge(existing, "박현주", "신세계면세점", incoming, today)
+        assertEquals("수령완료", existing[0].status)
+        assertEquals(0, result.updated)
+        assertFalse(existing[0].isPendingPickup())
+    }
+
+    @Test
+    fun idlessReceivedAndCanceledCardsDoNotClobberPendingVoucherItems() {
+        // 실기기 회귀: 주문 페이지에는 같은 상품명·같은 $2·같은 원화 가격의 주문이 12건이고,
+        // 그중 인도완료/취소완료 카드에 교환권번호가 없으면 이름+가격만으로 매칭된 기존 대기 주문을 덮어써
+        // '미수령 3건' 중 1건이 수령완료로 사라졌다.
+        val existing = mutableListOf(
+            fresh("0526122216700002", "2026-12-22", 2681.0).apply {
+                person = "박현주"; pickupDate = ""; flightNo = ""; departureTime = ""; location = ""
+            },
+            fresh("0526122016700005", "2026-12-20", 2699.0).apply {
+                person = "박현주"; pickupDate = ""; flightNo = ""; departureTime = ""; location = ""
+            },
+            fresh("0526121816700003", "2026-12-18", 2701.0).apply {
+                person = "박현주"; pickupDate = ""; flightNo = ""; departureTime = ""; location = ""
+            }
+        )
+        val incoming = listOf(
+            // 주문완료 3건 (교환권번호 있음)
+            fresh("0526122216700002", "2026-12-22", 2681.0),
+            fresh("0526122016700005", "2026-12-20", 2699.0),
+            fresh("0526121816700003", "2026-12-18", 2701.0)
+        ) + (1..8).map { i ->
+            // 인도완료 8건: 같은 상품명·$2, 교환권번호 없음(카드에 번호가 안 붙은 경우)
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                priceUsd = 2.0, priceKrw = 2681.0, purchaseDate = "2026-10-0$i",
+                pickupDate = "2026-10-20", status = "인도완료")
+        } + listOf(
+            // 취소완료 1건 (교환권번호 없음)
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                priceUsd = 2.0, priceKrw = 2681.0, purchaseDate = "2026-09-01",
+                pickupDate = "2026-09-15", status = "취소완료")
+        )
+        PurchaseMerger.merge(existing, "박현주", "신세계면세점", incoming, today)
+
+        // 기존 3건은 모두 미수령(주문완료)로 남고, 인도완료/취소완료 카드는 새로 추가되지 않는다
+        assertEquals(3, existing.size)
+        existing.forEach { p ->
+            assertEquals("주문완료", p.status)
+            assertTrue(p.voucherNo, p.isPendingPickup())
+            assertEquals("2027-02-15", p.pickupDate)
+        }
+        assertEquals(setOf("0526122216700002", "0526122016700005", "0526121816700003"),
+            existing.map { it.voucherNo }.toSet())
+    }
+
+    @Test
+    fun receivedCardWithDifferentVoucherStaysSeparateFromPendingItem() {
+        val existing = mutableListOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526122216700002", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-12-22", pickupDate = "2027-02-15", status = "주문완료", person = "박현주")
+        )
+        val incoming = listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", store = "신세계면세점", channel = "오프라인",
+                voucherNo = "0526100516700001", priceUsd = 2.0, priceKrw = 2681.0,
+                purchaseDate = "2026-10-05", pickupDate = "2026-10-20", status = "인도완료")
+        )
+        PurchaseMerger.merge(existing, "박현주", "신세계면세점", incoming, today)
+        assertEquals(1, existing.size)
+        assertEquals("주문완료", existing[0].status)
+    }
+
+    @Test
+    fun legacyRowsWithoutAnyIdStillMatchByNameAndPrice() {
+        // 옛 데이터(주문번호·교환권번호 둘 다 없음)는 예전처럼 이름+가격으로 병합한다
+        val existing = mutableListOf(
+            Purchase(name = "립밤 세트", store = "신세계면세점", priceUsd = 12.0,
+                purchaseDate = "2026-12-20", status = "주문완료", person = "박현주")
+        )
+        val incoming = listOf(
+            Purchase(name = "립밤 세트", store = "신세계면세점", priceUsd = 12.0,
+                purchaseDate = "2026-12-20", pickupDate = "2027-02-15", status = "주문완료")
+        )
+        val result = PurchaseMerger.merge(existing, "박현주", "신세계면세점", incoming, today)
+        assertEquals(1, existing.size)
+        assertEquals(0, result.added)
+        assertEquals("2027-02-15", existing[0].pickupDate)
+    }
 }

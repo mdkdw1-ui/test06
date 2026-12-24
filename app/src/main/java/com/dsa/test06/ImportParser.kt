@@ -174,8 +174,14 @@ object ImportParser {
             if (idx < 0) { keep.add(p); continue }
             val e = keep[idx]
             when {
-                e.name.isBlank() && p.name.isNotBlank() -> { keep[idx] = p; changed = true }
-                e.name.isNotBlank() && p.name.isBlank() -> { changed = true }
+                e.name.isBlank() && p.name.isNotBlank() -> {
+                    if (e.manualStatus) p.manualStatus = true
+                    keep[idx] = p; changed = true
+                }
+                e.name.isNotBlank() && p.name.isBlank() -> {
+                    if (p.manualStatus) e.manualStatus = true
+                    changed = true
+                }
                 else -> {
                     var filled = false
                     fun fill(old: String, new: String): String =
@@ -187,6 +193,8 @@ object ImportParser {
                     e.voucherNo = fill(e.voucherNo, p.voucherNo)
                     e.location = fill(e.location, p.location)
                     e.imageUrl = fill(e.imageUrl, p.imageUrl)
+                    e.productUrl = fill(e.productUrl, p.productUrl)
+                    e.manualStatus = e.manualStatus || p.manualStatus
                     e.flightNo = fill(e.flightNo, p.flightNo)
                     e.departureTime = fill(e.departureTime, p.departureTime)
                     e.pickupDate = fill(e.pickupDate, p.pickupDate)
@@ -314,8 +322,13 @@ object ImportParser {
             ?.removePrefix("NAMEHINT:")?.trim() ?: ""
         val hintImg = lines.firstOrNull { it.startsWith("IMG:") }
             ?.removePrefix("IMG:")?.trim() ?: ""
+        val hintLink = lines.firstOrNull { it.startsWith("LINK:") }
+            ?.removePrefix("LINK:")?.trim() ?: ""
         val orderMeta = lines.firstOrNull { it.startsWith("ORDERMETA:") }?.removePrefix("ORDERMETA:")?.trim() ?: ""
-        val bodyLines = lines.filter { !it.startsWith("NAMEHINT:") && !it.startsWith("IMG:") && !it.startsWith("ORDERMETA:") }
+        val bodyLines = lines.filter {
+            !it.startsWith("NAMEHINT:") && !it.startsWith("IMG:") &&
+                !it.startsWith("ORDERMETA:") && !it.startsWith("LINK:")
+        }
         val body = bodyLines.joinToString("\n")
         // 주문번호·출국일·인도장 같은 주문 공통 정보는 카드 바깥(부모 영역)에서 온
         // ORDERMETA에 있는 경우가 많아, 이 값들도 함께 본다.
@@ -370,8 +383,9 @@ object ImportParser {
             location = findLocation(metaBody).ifBlank { ctx.location },
             status = detectStatus(metaBody),
             departureTime = findDepartureTime(metaBody).ifBlank { ctx.departureTime },
-            imageUrl = cleanImageUrl(hintImg),
-            voucherNo = findVoucherNo(metaBody)
+            imageUrl = cleanImageUrl(hintImg, ctx.store),
+            voucherNo = findVoucherNo(metaBody),
+            productUrl = cleanImageUrl(hintLink, ctx.store)
         )
     }
 
@@ -602,13 +616,9 @@ object ImportParser {
         return m.groupValues[1].padStart(2, '0') + ":" + m.groupValues[2]
     }
 
-    private fun cleanImageUrl(raw: String): String {
-        val t = raw.trim()
-        return when {
-            t.startsWith("https://") || t.startsWith("http://") -> t
-            t.startsWith("//") -> "https:$t"
-            else -> ""
-        }
+    private fun cleanImageUrl(raw: String, store: String = ""): String {
+        // 상대경로(//host/..., /path, path)도 주문 페이지 기준 절대 https URL로 바꿔 둔다
+        return ThumbSearch.resolveUrl(raw, ThumbSearch.storeBase(store))
     }
 
     private fun findLocation(text: String): String {

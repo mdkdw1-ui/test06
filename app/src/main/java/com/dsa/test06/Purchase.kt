@@ -26,7 +26,12 @@ data class Purchase(
     var departureTime: String = "",
     var imageUrl: String = "",
     // 교환권/인도번호 (신세계면세점 오프라인·출국장 등). 예전 저장 데이터에는 없어서 기본값 "".
-    var voucherNo: String = ""
+    var voucherNo: String = "",
+    // 사용자가 원형 체크/편집으로 직접 바꾼 상태인지. true면 서버 동기화 상태로 덮지 않는다.
+    // (예전 데이터에는 표시가 없어 false — 서버 동기화 결과가 무조건 이긴다)
+    var manualStatus: Boolean = false,
+    // 주문 페이지에서 뽑은 상품 상세 링크(있으면 og:image 썸네일 폴백에 사용)
+    var productUrl: String = ""
 ) {
     /** '미수령'·'수령대기'·'인도장 도착'처럼 아직 받지 않은 상태인지 먼저 걸러낸다. */
     fun isReceived(): Boolean {
@@ -85,7 +90,7 @@ data class Purchase(
         put("location", location); put("status", status); put("memo", memo)
         put("purchaseDate", purchaseDate); put("person", person)
         put("departureTime", departureTime); put("imageUrl", imageUrl)
-        put("voucherNo", voucherNo)
+        put("voucherNo", voucherNo); put("manualStatus", manualStatus); put("productUrl", productUrl)
     }
 
     companion object {
@@ -100,7 +105,7 @@ data class Purchase(
             o.optString("location"), o.optString("status"), o.optString("memo"),
             o.optString("purchaseDate"), o.optString("person"),
             o.optString("departureTime"), o.optString("imageUrl"),
-            o.optString("voucherNo")
+            o.optString("voucherNo"), o.optBoolean("manualStatus", false), o.optString("productUrl")
         )
     }
 }

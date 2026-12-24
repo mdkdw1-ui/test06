@@ -215,4 +215,43 @@ class OrderTabsTest {
         ))
         assertEquals("인도장도착", collected[0].status)
     }
+
+    // ---- v1.24: 교환권번호 없는 인도완료/취소 카드가 대기 주문을 덮지 않음 · 지연이미지/상품링크 추출 ----
+
+    @Test
+    fun mergeCollectedDoesNotMergeIdlessReceivedCardIntoPendingVoucherItem() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                voucherNo = "0526122216700002", purchaseDate = "2026-12-22", pickupDate = "2027-02-15", status = "주문완료"),
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                voucherNo = "0526122016700005", purchaseDate = "2026-12-20", pickupDate = "2027-02-15", status = "주문완료"),
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                voucherNo = "0526121816700003", purchaseDate = "2026-12-18", pickupDate = "2027-02-15", status = "주문완료")
+        ))
+        // 교환권번호가 없는 인도완료·취소완료 카드 (같은 상품명·$2·2,681원)
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                purchaseDate = "2026-10-05", pickupDate = "2026-10-20", status = "인도완료"),
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                purchaseDate = "2026-09-01", pickupDate = "2026-09-15", status = "취소완료")
+        ))
+        // 기존 대기 3건은 상태·교환권번호가 그대로 유지되고, 식별자 없는 카드와 합쳐지지 않는다
+        val pending = collected.filter {
+            it.voucherNo in setOf("0526122216700002", "0526122016700005", "0526121816700003")
+        }
+        assertEquals(3, pending.size)
+        pending.forEach { assertEquals("주문완료", it.status); assertTrue(it.isPendingPickup()) }
+        assertEquals(5, collected.size)
+    }
+
+    @Test
+    fun readPageJsResolvesLazyBackgroundImagesAndProductLinks() {
+        val js = OrderTabs.readPageJs()
+        listOf("data-lazy", "data-img", "data-url", "cssUrl", "[style]", "new URL(", "prodLink", "link:")
+            .forEach { assertTrue("readPageJs 에 '$it' 없음", js.contains(it)) }
+        // 상태는 '주문상태' 라벨 줄에서 먼저 읽고, 없으면 .stateList .state 로 폴백한다
+        assertTrue(js.contains("stateVal(li,'주문상태')"))
+        assertTrue(js.contains(".stateList .state"))
+    }
 }

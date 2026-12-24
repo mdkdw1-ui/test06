@@ -944,10 +944,11 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { toast("전화 앱을 열 수 없습니다") }
     }
 
-    /** 원형 체크 탭: 미수령 ↔ 수령완료 토글 */
+    /** 원형 체크 탭: 미수령 ↔ 수령완료 토글. 사용자가 직접 바꾼 상태라 서버 동기화로 덮지 않는다. */
     private fun toggleCheck(p: Purchase) {
         val wasPending = p.isPendingPickup()
         p.status = if (wasPending) "수령완료" else "주문완료"
+        p.manualStatus = true
         saveAndRefresh()
         toast(if (wasPending) "수령완료로 표시했습니다" else "미수령으로 되돌렸습니다")
     }
@@ -1032,11 +1033,19 @@ class MainActivity : AppCompatActivity() {
                 p.channel = channelOptions.getOrElse(editChannel.selectedItemPosition) { "" }
                     .takeIf { it != "구분 미정" } ?: ""
                 p.listPriceUsd = editListUsd.text.toString().toDoubleOrNull() ?: 0.0
+                val oldStatus = existing?.status ?: ""
                 p.status = editStatus.text.toString().trim()
                 p.departureTime = editDepartureTime.text.toString().trim()
                 p.imageUrl = editImageUrl.text.toString().trim()
                 p.voucherNo = editVoucher.text.toString().trim()
-                if (existing == null) { p.person = currentPerson(); purchases.add(p) }
+                if (existing == null) {
+                    p.person = currentPerson()
+                    // 직접 적은 상태(주문완료가 아닌 값)는 수동 변경으로 표시해 동기화에 덮이지 않게 한다
+                    p.manualStatus = p.status.isNotBlank() && p.status != "주문완료"
+                    purchases.add(p)
+                } else if (p.status != oldStatus) {
+                    p.manualStatus = p.status.isNotBlank()
+                }
                 saveAndRefresh()
             }
             .setNegativeButton("취소", null)

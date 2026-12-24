@@ -33,7 +33,7 @@
                 android:clipToPadding="false"
                 android:fillViewport="true"
                 android:paddingHorizontal="14dp"
-                android:paddingBottom="110dp"
+                android:paddingBottom="150dp"
                 android:scrollbars="none">
 
                 <LinearLayout
@@ -56,7 +56,7 @@
                             app:singleSelection="true" />
                     </HorizontalScrollView>
 
-                    <!-- ① 히어로 요약 카드 -->
+                    <!-- ① 콤팩트 요약 헤더: 건수·금액·상태 타일만. 한도 진행바·출국일별 카드는 목록 아래로 -->
                     <LinearLayout
                         android:id="@+id/headerCard"
                         android:layout_width="match_parent"
@@ -64,7 +64,10 @@
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_hero"
                         android:orientation="vertical"
-                        android:padding="16dp">
+                        android:paddingStart="16dp"
+                        android:paddingTop="13dp"
+                        android:paddingEnd="16dp"
+                        android:paddingBottom="13dp">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -79,7 +82,7 @@
                                 android:layout_weight="1"
                                 android:text="미수령 예정 합계"
                                 android:textColor="@color/gold"
-                                android:textSize="13sp"
+                                android:textSize="12.5sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -102,7 +105,7 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="4dp"
                             android:baselineAligned="true"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
@@ -114,7 +117,7 @@
                                 android:includeFontPadding="false"
                                 android:text="$0.00"
                                 android:textColor="@color/text_primary"
-                                android:textSize="34sp"
+                                android:textSize="30sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -126,54 +129,15 @@
                                 android:singleLine="true"
                                 android:text="₩0 · 0건"
                                 android:textColor="@color/gold_bright"
-                                android:textSize="15sp"
+                                android:textSize="14.5sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/limitCaption"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="$0.00 / $800 (0%)"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/limitHint"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="$800.00 여유"
-                                android:textColor="@color/ok_green"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <com.google.android.material.progressindicator.LinearProgressIndicator
-                            android:id="@+id/limitProgress"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:max="100"
-                            android:progress="0"
-                            app:indicatorColor="@color/gold"
-                            app:trackColor="#22344F"
-                            app:trackCornerRadius="4dp"
-                            app:trackThickness="7dp" />
 
                         <!-- 3칸 상태 요약 타일 -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
+                            android:layout_marginTop="10dp"
                             android:orientation="horizontal">
 
                             <LinearLayout
@@ -187,8 +151,8 @@
                                 android:focusable="true"
                                 android:gravity="center"
                                 android:orientation="vertical"
-                                android:paddingTop="9dp"
-                                android:paddingBottom="9dp">
+                                android:paddingTop="8dp"
+                                android:paddingBottom="8dp">
 
                                 <TextView
                                     android:id="@+id/tilePendingCount"
@@ -197,7 +161,7 @@
                                     android:includeFontPadding="false"
                                     android:text="0"
                                     android:textColor="@color/gold_bright"
-                                    android:textSize="19sp"
+                                    android:textSize="18sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -221,8 +185,8 @@
                                 android:focusable="true"
                                 android:gravity="center"
                                 android:orientation="vertical"
-                                android:paddingTop="9dp"
-                                android:paddingBottom="9dp">
+                                android:paddingTop="8dp"
+                                android:paddingBottom="8dp">
 
                                 <TextView
                                     android:id="@+id/tileReceivedCount"
@@ -231,7 +195,7 @@
                                     android:includeFontPadding="false"
                                     android:text="0"
                                     android:textColor="@color/ok_green"
-                                    android:textSize="19sp"
+                                    android:textSize="18sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -254,8 +218,8 @@
                                 android:focusable="true"
                                 android:gravity="center"
                                 android:orientation="vertical"
-                                android:paddingTop="9dp"
-                                android:paddingBottom="9dp">
+                                android:paddingTop="8dp"
+                                android:paddingBottom="8dp">
 
                                 <TextView
                                     android:id="@+id/tileCanceledCount"
@@ -264,7 +228,7 @@
                                     android:includeFontPadding="false"
                                     android:text="0"
                                     android:textColor="@color/danger_red"
-                                    android:textSize="19sp"
+                                    android:textSize="18sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -276,78 +240,9 @@
                                     android:textSize="11sp" />
                             </LinearLayout>
                         </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/allTotal"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="전체 합계 $0.00"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-
-                            <TextView
-                                android:id="@+id/rateText"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="1 USD = 1,350 KRW"
-                                android:textColor="@color/text_muted"
-                                android:textSize="10.5sp" />
-                        </LinearLayout>
-
-                        <com.google.android.material.progressindicator.LinearProgressIndicator
-                            android:id="@+id/syncProgress"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:visibility="gone"
-                            app:indicatorColor="@color/gold"
-                            app:trackColor="@color/surface_light"
-                            app:trackCornerRadius="2dp"
-                            app:trackThickness="3dp" />
-
-                        <TextView
-                            android:id="@+id/syncStatus"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:ellipsize="end"
-                            android:lineSpacingExtra="2dp"
-                            android:maxLines="4"
-                            android:text=""
-                            android:textColor="@color/text_muted"
-                            android:textSize="10.5sp" />
                     </LinearLayout>
 
-                    <!-- ② 수령(출국)일별 면세한도 카드 -->
-                    <TextView
-                        android:id="@+id/departureTitle"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:layout_marginStart="2dp"
-                        android:letterSpacing="0.02"
-                        android:text="출국일별 면세한도"
-                        android:textColor="@color/gold"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold"
-                        android:visibility="gone" />
-
-                    <LinearLayout
-                        android:id="@+id/dateCards"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="vertical" />
-
-                    <!-- ③ 컴팩트 필터 & 검색 -->
+                    <!-- ② 컴팩트 필터 & 검색 -->
                     <EditText
                         android:id="@+id/searchInput"
                         android:layout_width="match_parent"
@@ -450,7 +345,7 @@
                             android:textSize="11sp" />
                     </LinearLayout>
 
-                    <!-- ④ 품목 리스트 -->
+                    <!-- ③ 품목 리스트 -->
                     <androidx.recyclerview.widget.RecyclerView
                         android:id="@+id/recycler"
                         android:layout_width="match_parent"
@@ -474,12 +369,116 @@
                         android:textSize="13sp"
                         android:visibility="gone" />
 
-                    <!-- ⑤ 하단 5대 면세점 로그인 & 고객센터 카드 -->
+                    <!-- ④ 목록 아래: 출국일별 면세한도 -->
+                    <TextView
+                        android:id="@+id/departureTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginStart="2dp"
+                        android:letterSpacing="0.02"
+                        android:text="출국일별 면세한도"
+                        android:textColor="@color/gold"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/dateCards"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical" />
+
+                    <!-- ⑤ $800 입국 면세한도 진행바 카드 -->
+                    <LinearLayout
+                        android:id="@+id/limitCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_dep_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="입국 면세한도 · $800"
+                                android:textColor="@color/gold"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/limitHint"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="$800.00 여유"
+                                android:textColor="@color/ok_green"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/limitCaption"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="$0.00 / $800 (0%)"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <com.google.android.material.progressindicator.LinearProgressIndicator
+                            android:id="@+id/limitProgress"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:max="100"
+                            android:progress="0"
+                            app:indicatorColor="@color/gold"
+                            app:trackColor="#22344F"
+                            app:trackCornerRadius="4dp"
+                            app:trackThickness="7dp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/allTotal"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="전체 합계 $0.00"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/rateText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="1 USD = 1,350 KRW"
+                                android:textColor="@color/text_muted"
+                                android:textSize="10.5sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- ⑥ 하단 5대 면세점 로그인 & 고객센터 카드 -->
                     <LinearLayout
                         android:id="@+id/bottomCard"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
+                        android:layout_marginTop="12dp"
                         android:background="@drawable/bg_dep_card"
                         android:orientation="vertical"
                         android:padding="14dp">
@@ -557,6 +556,31 @@
                                 app:strokeColor="#3A5480" />
                         </LinearLayout>
 
+                        <com.google.android.material.progressindicator.LinearProgressIndicator
+                            android:id="@+id/syncProgress"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:visibility="gone"
+                            app:indicatorColor="@color/gold"
+                            app:trackColor="@color/surface_light"
+                            app:trackCornerRadius="2dp"
+                            app:trackThickness="3dp" />
+
+                        <TextView
+                            android:id="@+id/syncStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:clickable="true"
+                            android:ellipsize="end"
+                            android:focusable="true"
+                            android:lineSpacingExtra="2dp"
+                            android:maxLines="4"
+                            android:text=""
+                            android:textColor="@color/text_muted"
+                            android:textSize="10.5sp" />
+
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -594,24 +618,24 @@
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
     </LinearLayout>
 
-    <!-- ⑥ 하단 플로팅 알약 버튼 -->
+    <!-- ⑦ 하단 플로팅 알약 버튼 -->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/fab"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_margin="18dp"
+        android:layout_margin="14dp"
         android:elevation="8dp"
         android:insetTop="0dp"
         android:insetBottom="0dp"
-        android:paddingStart="20dp"
-        android:paddingTop="14dp"
-        android:paddingEnd="20dp"
-        android:paddingBottom="14dp"
+        android:paddingStart="18dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="12dp"
         android:text="+ 면세품 기록"
         android:textColor="#1B1407"
-        android:textSize="14sp"
+        android:textSize="13.5sp"
         android:textStyle="bold"
         app:backgroundTint="@color/gold"
-        app:cornerRadius="28dp" />
+        app:cornerRadius="26dp" />
 </FrameLayout>

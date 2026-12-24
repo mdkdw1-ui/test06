@@ -273,8 +273,11 @@ var allStatusRe=/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료
 //   span.state(주문상태) / em.dollar(달러) / em.won(원화)
 function stxt(e){return e?((e.textContent||'')+'').replace(/\s+/g,' ').trim():'';}
 var uiTextRe=/전자\s*영수증|교환권\s*보기|출국\s*정보\s*변경|^선택$|상세\s*보기|영수증\s*보기/;
-function goodSrc(img){return img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||img.getAttribute('data-lazy-src')||img.getAttribute('data-img')||''):'';}
+function abs(u){try{if(!u)return '';u=(''+u).trim();if(!u||/^(data|javascript):/i.test(u))return '';return new URL(u,location.href).href;}catch(_){return '';}}
 function okImg(src){return !!src&&!/icon|logo|badge|btn|arrow|blank|spacer|sprite/i.test(src);}
+function cssUrl(el){try{var s=(el&&el.getAttribute)?(el.getAttribute('style')||''):'';var m=s.match(/url\(\s*['"]?([^'")]+)['"]?\s*\)/i);return m?abs(m[1]):'';}catch(_){return '';}}
+function goodSrc(img){if(!img)return '';var raw=img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||img.getAttribute('data-lazy-src')||img.getAttribute('data-lazy')||img.getAttribute('data-img')||img.getAttribute('data-url')||'';var u=abs(raw);if(u&&okImg(u))return u;var bg=cssUrl(img);return (bg&&okImg(bg))?bg:'';}
+function prodLink(scope){try{var as=scope.querySelectorAll('a[href]');for(var q=0;q<as.length&&q<40;q++){var h=abs(as[q].getAttribute('href')||'');if(!h||!/^https?:/i.test(h))continue;if(/product|goods|prd|item|detail|search\/p/i.test(h))return h;}}catch(_){}return '';}
 var docImgs=[];
 var dimgs=document.querySelectorAll('img');
 for(var di=0;di<dimgs.length&&di<300;di++){var ds=goodSrc(dimgs[di]);if(okImg(ds))docImgs.push({src:ds,alt:cl(dimgs[di].alt||dimgs[di].title||'')});}
@@ -330,8 +333,8 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
       if(!flight){var fm=dtxt.match(/\b([A-Z]{2}\d{3,4})\b/);if(fm)flight=fm[1];}
     }
   }
-  var stateEl=li.querySelector('.stateList .state');
-  var status=stateEl?stxt(stateEl):'';
+  var status=stateVal(li,'주문상태');
+  if(!status){var stateEl=li.querySelector('.stateList .state');status=stateEl?stxt(stateEl):'';}
   var usdEl=li.querySelector('.priceArea em.dollar,em.dollar');
   var krwEl=li.querySelector('.priceArea em.won,em.won');
   var usd=usdEl?stxt(usdEl):'';
@@ -340,12 +343,13 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   var pd=dateEl?stxt(dateEl):'';
   var isrc='';
   var ims=li.querySelectorAll('img');
-  for(var k=0;k<ims.length;k++){var sr=goodSrc(ims[k]);if(okImg(sr)){isrc=sr;break;}}
+  for(var k=0;k<ims.length;k++){var sr=goodSrc(ims[k]);if(sr){isrc=sr;break;}}
   if(!isrc){
     var nl=name.replace(/\s+/g,'');
     for(var di2=0;di2<docImgs.length;di2++){var al2=docImgs[di2].alt.replace(/\s+/g,'');if(al2&&(al2.indexOf(nl)>=0||nl.indexOf(al2)>=0)){isrc=docImgs[di2].src;break;}}
   }
-  if(!isrc){var raw=li.outerHTML||'';var um=raw.match(/https?:\/\/[^"'\s)]+\.(?:jpg|jpeg|png|webp)/i);if(um&&okImg(um[0]))isrc=um[0];}
+  if(!isrc){var bgs=li.querySelectorAll('[style]');for(var bk=0;bk<bgs.length&&bk<80;bk++){var bu=cssUrl(bgs[bk]);if(okImg(bu)){isrc=bu;break;}}}
+  if(!isrc){var raw=li.outerHTML||'';var um=raw.match(/(?:https?:)?\/\/[^"'\s)\\]+\.(?:jpg|jpeg|png|webp)/i);if(um&&okImg(um[0]))isrc=abs(um[0].split('\\/').join('/'));}
   var nScore=(name&&!uiTextRe.test(name))?1:0;
   var pScore=(/\d/.test(usd)||/\d/.test(krw))?1:0;
   var vScore=voucher?1:0;
@@ -362,7 +366,7 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   if(status)mp.push('주문상태 '+status);
   mp.push('신세계면세점');
   var ptext=[name,pd,branch,voucher,depDate,depTime,flight,status,usd,krw].filter(function(x){return !!x;}).join('\n');
-  sCards.push({name:name,img:isrc,meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!isrc,
+  sCards.push({name:name,img:isrc,link:prodLink(li),meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!isrc,
     structured:{voucher:voucher,branch:branch,depDate:depDate,depTime:depTime,flight:flight,status:status,usd:usd,krw:krw,date:pd}});
 }
 var cards=[],seen={};
@@ -375,10 +379,11 @@ for(var i=0;i<all.length&&cards.length<300;i++){
   var hasPrice=pr.test(t),hasMeta=mr.test(t);
   if(!hasPrice&&!hasMeta)continue;
   var img=null,ims=e.querySelectorAll('img');
-  for(var k=0;k<ims.length;k++){var sr=ims[k].currentSrc||ims[k].getAttribute('src')||ims[k].getAttribute('data-src')||ims[k].getAttribute('data-original')||ims[k].getAttribute('data-lazy-src')||'';
-    if(sr&&!/icon|logo|badge|btn|arrow|blank|spacer/i.test(sr)&&(ims[k].naturalWidth||2)!==1){img=ims[k];break;}}
+  for(var k=0;k<ims.length;k++){var sr=goodSrc(ims[k]);
+    if(sr&&(ims[k].naturalWidth||2)!==1){img=ims[k];break;}}
   var alt=img?cl(img.alt||img.title||''):'';
-  var isrc=img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||img.getAttribute('data-lazy-src')||''):'';
+  var isrc=img?goodSrc(img):'';
+  if(!isrc){var gbs=e.querySelectorAll('[style]');for(var gk=0;gk<gbs.length&&gk<40;gk++){var gu=cssUrl(gbs[gk]);if(okImg(gu)){isrc=gu;break;}}}
   var ne=e.querySelector('[class*="prd_name"],[class*="prdName"],[class*="goods_name"],[class*="goodsName"],[class*="item_name"],[class*="prd_tit"],[class*="prd_nm"],[class*="goods_tit"],[class*="item_tit"],[class*="product_name"],a[title]');
   var nm=(ne?cl(ne.getAttribute('title')||ne.innerText||ne.textContent||''):'')||alt;
   if(nm&&uiTextRe.test(cl(nm)))nm='';
@@ -400,7 +405,7 @@ for(var i=0;i<all.length&&cards.length<300;i++){
       if(/전체|조회|필터|상태별/.test(x)&&sw.length)return false;
       return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||stRe.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
     }).slice(0,10);if(ml.length){meta=ml.join(' | ');break;}}p=p.parentElement;}
-  cards.push({name:nm,img:isrc,meta:meta,text:rt.slice(0,2400),hi:!!img});
+  cards.push({name:nm,img:isrc,link:prodLink(e),meta:meta,text:rt.slice(0,2400),hi:!!img});
 }
 cards=cards.filter(function(c,i){for(var j=0;j<cards.length;j++){var o=cards[j];
   if(i!==j&&o.text.length<c.text.length&&c.text.indexOf(o.text.slice(0,100))>=0&&(o.hi||(o.name&&o.name.length>=4)))return false;}return true;}).slice(0,60);
@@ -439,16 +444,14 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                 val itHasOrder = it.orderNo.isNotBlank()
                 val eHasVoucher = e.voucherNo.isNotBlank()
                 val itHasVoucher = it.voucherNo.isNotBlank()
-                // 교환권·주문번호가 둘 다 있는데 서로 다르면 다른 주문이다
-                if (eHasVoucher && itHasVoucher && e.voucherNo != it.voucherNo) return@indexOfFirst false
-                if (eHasOrder && itHasOrder && e.orderNo != it.orderNo) return@indexOfFirst false
-                // 한쪽은 주문번호만, 다른 쪽은 교환권만 있으면 서로 다른 구매로 본다
-                if (eHasOrder && !eHasVoucher && itHasVoucher && !itHasOrder) return@indexOfFirst false
-                if (itHasOrder && !itHasVoucher && eHasVoucher && !eHasOrder) return@indexOfFirst false
-                // 같은 번호이거나, 한쪽에 식별 정보가 아예 없을 때만 같은 건으로 합친다
-                (eHasOrder && itHasOrder && e.orderNo == it.orderNo) ||
-                    (eHasVoucher && itHasVoucher && e.voucherNo == it.voucherNo) ||
-                    (!eHasOrder && !eHasVoucher) || (!itHasOrder && !itHasVoucher)
+                // 교환권·주문번호 식별자로만 같은 주문인지 판단한다.
+                // 한쪽에만 식별자가 있을 때 이름·금액만으로 합치면, 교환권번호가 없는 인도완료/취소 카드가
+                // 같은 상품명·가격의 대기 주문을 덮어써 '미수령'에서 사라지게 된다.
+                if (eHasVoucher && itHasVoucher) return@indexOfFirst e.voucherNo == it.voucherNo
+                if (eHasOrder && itHasOrder) return@indexOfFirst e.orderNo == it.orderNo
+                if (eHasVoucher || itHasVoucher || eHasOrder || itHasOrder) return@indexOfFirst false
+                // 양쪽 다 식별자가 없는 옛 기록만 이름+금액(+구매일)이 같으면 같은 건으로 본다
+                e.purchaseDate.isBlank() || it.purchaseDate.isBlank() || e.purchaseDate == it.purchaseDate
             }
             if (idx < 0) collected.add(it)
             else {
@@ -481,6 +484,7 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                 base.brand = fill(base.brand, other.brand)
                 base.option = fill(base.option, other.option)
                 base.imageUrl = fill(base.imageUrl, other.imageUrl)
+                base.productUrl = fill(base.productUrl, other.productUrl)
                 if (base.priceUsd <= 0 && other.priceUsd > 0) base.priceUsd = other.priceUsd
                 if (base.priceKrw <= 0 && other.priceKrw > 0) base.priceKrw = other.priceKrw
                 // 상태: 비어 있으면 채우고, 잘못 읽힌 수령완료보다 진행 상태를 우선하며,

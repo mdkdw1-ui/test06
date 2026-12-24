@@ -585,4 +585,38 @@ ${'$'}2
             assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
         }
     }
+
+    // ---- v1.24: 이미지 상대경로·상품링크 해석 ----
+
+    @Test
+    fun relativeImageAndProductLinkAreResolvedAgainstStoreBase() {
+        val block = """
+===ITEM===
+NAMEHINT: 알로에99%촉촉수딩젤2
+IMG: /upload/item/alo.jpg
+LINK: /kr/product/12345
+ORDERMETA: 구매일 2026.12.22 | 수령장소 명동점 | 교환권번호 0526122216700002 | 출국일 2027.02.15 | 출국시간 16:05 | 편명 MU268 | 주문상태 주문완료 | 신세계면세점
+알로에99%촉촉수딩젤2
+2026.12.22
+명동점
+0526122216700002
+2027.02.15
+16:05
+MU268
+주문완료
+${'$'}2
+2,681원
+===FULL===
+""".trimIndent()
+        val p = ImportParser.parse(block, "신세계면세점", "오프라인", true)[0]
+        assertEquals("https://www.ssgdfs.com/upload/item/alo.jpg", p.imageUrl)
+        assertEquals("https://www.ssgdfs.com/kr/product/12345", p.productUrl)
+        assertEquals("주문완료", p.status)
+
+        val proto = ImportParser.parse(
+            block.replace("/upload/item/alo.jpg", "//cdn.ssgdfs.com/alo.jpg"),
+            "신세계면세점", "오프라인", true
+        )[0]
+        assertEquals("https://cdn.ssgdfs.com/alo.jpg", proto.imageUrl)
+    }
 }

@@ -14,49 +14,217 @@ import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
 import android.widget.ImageView
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.concurrent.Executors
 
 /**
  * 상품 썸네일.
- *  - imageUrl 이 있으면 내려받아 메모리/디스크 캐시에 담아 보여준다 (이전 정리 후 다시 쓰는 401 등은 배지로 폴백).
- *  - 이미지가 없으면 예전 회색 네모 "전" 대신 카테고리별 그라디언트 + 벡터 아이콘 배지를 그린다.
+ *  1) 주문 페이지에서 뽑은 imageUrl 이 있으면 내려받아 메모리/디스크 캐시에 담아 보여준다.
+ *  2) 없거나 실패하면 상품 상세 링크의 og:image → 상품명 기반 자동 검색(네이버 이미지) 순서로 찾는다.
+ *     검색어에는 상품명·브랜드만 넣는다 — 교환권·출국일·이름 같은 개인정보는 절대 보내지 않는다.
+ *     검색 결과는 상품명 키로 매핑 캐시에 저장하고, 실패는 negative cache(3일)로 기억해 무한 재시도를 막는다.
+ *  3) 그래도 못 찾으면(오프라인 포함) 카테고리별 그라디언트 + 벡터 아이콘 배지를 그린다.
  */
 object ThumbLoader {
     private val mem = LruCache<String, Bitmap>(64)
-    private val pool = Executors.newFixedThreadPool(3)
+    private val badgeMem = LruCache<String, Bitmap>(16)
+    private val pool = Executors.newFixedThreadPool(6)
     private val main = Handler(Looper.getMainLooper())
+    private val searching = Collections.synchronizedSet(mutableSetOf<String>())
 
-    fun load(view: ImageView, rawUrl: String, name: String, brand: String) {
-        val url = normalizeUrl(rawUrl)
-        val tag = url.ifBlank { "badge:" + ThumbCategory.classify(name, brand) }
-        view.tag = tag
-        if (url.isBlank()) {
-            view.setImageBitmap(badge(ThumbCategory.classify(name, brand)))
-            return
-        }
-        mem.get(url)?.let { view.setImageBitmap(it); return }
-        view.setImageBitmap(badge(ThumbCategory.classify(name, brand)))
+    private const val PREF = "thumb_search_v1"
+    private const val NEG_TTL_MS = 3L * 24 * 60 * 60 * 1000   // 실패 기억 3일
+    private const val POS_TTL_MS = 14L * 24 * 60 * 60 * 1000  // 성공 매핑 14일
+
+    fun load(
+        view: ImageView, rawUrl: String, name: String, brand: String,
+        store: String = "", productUrl: String = ""
+    ) {
         val ctx = view.context.applicationContext
+        val category = ThumbCategory.classify(name, brand)
+        val base = ThumbSearch.storeBase(store)
+        val url = ThumbSearch.resolveUrl(rawUrl, base)
+        val key = ThumbSearch.productKey(name, brand)
+        val tag = "thumb|" + url.ifBlank { "-" } + "|" + key
+        view.tag = tag
+
+        if (url.isNotBlank()) {
+            mem.get(url)?.let { view.setImageBitmap(it); return }
+        }
+        val mapped = if (key.isNotBlank()) cachedMapping(ctx, key) else ""
+        val startUrl = url.ifBlank { mapped }
+        // 붙을 이미지도 없고, 상품 링크도 없고, 검색할 상품명도 없으면 배지로 끝낸다
+        if (startUrl.isBlank() && productUrl.isBlank()) {
+            if (key.isBlank() || negativeHit(ctx, key)) {
+                view.setImageBitmap(badge(category)); return
+            }
+        }
+        view.setImageBitmap(badge(category))
+
         pool.execute {
-            val bmp = loadDisk(ctx, url) ?: downloadAndCache(ctx, url)
+            var bmp: Bitmap? = null
+            var usedUrl = startUrl
+            if (startUrl.isNotBlank()) {
+                bmp = loadDisk(ctx, startUrl) ?: downloadAndCache(ctx, startUrl, refererFor(store, startUrl))
+                if (bmp == null && url.isNotBlank() && mapped.isNotBlank() && mapped != url) {
+                    // 원래 URL 이 실패하면 캐시된 검색 URL 을 한 번 더 시도한다
+                    bmp = loadDisk(ctx, mapped) ?: downloadAndCache(ctx, mapped, refererFor(store, mapped))
+                    usedUrl = mapped
+                }
+            }
+            if (bmp == null && productUrl.isNotBlank()) {
+                val og = fetchOgImage(productUrl)
+                if (og.isNotBlank()) {
+                    bmp = loadDisk(ctx, og) ?: downloadAndCache(ctx, og, refererFor(store, og))
+                    if (bmp != null) { saveMapping(ctx, key, og); usedUrl = og }
+                }
+            }
+            if (bmp == null && key.isNotBlank()) {
+                if (searching.add(key)) {
+                    try {
+                        val found = searchThumb(name, brand)
+                        if (found.isNotBlank()) {
+                            bmp = loadDisk(ctx, found) ?: downloadAndCache(ctx, found, refererFor(store, found))
+                            if (bmp != null) { saveMapping(ctx, key, found); usedUrl = found }
+                        }
+                        if (bmp == null) saveNegative(ctx, key)
+                    } finally {
+                        searching.remove(key)
+                    }
+                } else {
+                    // 다른 스레드가 같은 상품(예: 같은 상품 3건)을 이미 검색 중이면
+                    // 결과가 매핑 캐시에 올라올 때까지 잠깐 기다렸다가 같은 썸네일을 불러온다
+                    var waited = 0
+                    while (waited < 8000 && searching.contains(key)) {
+                        try { Thread.sleep(250) } catch (e: InterruptedException) { break }
+                        waited += 250
+                    }
+                    val m = cachedMapping(ctx, key)
+                    if (m.isNotBlank()) {
+                        bmp = loadDisk(ctx, m) ?: downloadAndCache(ctx, m, refererFor(store, m))
+                        usedUrl = m
+                    }
+                }
+            }
             if (bmp != null) {
-                mem.put(url, bmp)
-                main.post { if (view.tag == tag) view.setImageBitmap(bmp) }
+                if (usedUrl.isNotBlank()) mem.put(usedUrl, bmp)
+                val out = bmp
+                main.post { if (view.tag == tag) view.setImageBitmap(out) }
             }
         }
     }
 
-    private fun normalizeUrl(raw: String): String {
-        val t = raw.trim()
-        if (t.isBlank()) return ""
+    // ---------- 검색 매핑 캐시 ----------
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
+    private fun cachedMapping(ctx: Context, key: String): String {
+        val v = prefs(ctx).getString("m|" + key, null) ?: return ""
+        val i = v.indexOf('|')
+        if (i <= 0) return ""
+        val exp = v.substring(0, i).toLongOrNull() ?: return ""
+        if (System.currentTimeMillis() > exp) return ""
+        return v.substring(i + 1)
+    }
+
+    private fun negativeHit(ctx: Context, key: String): Boolean {
+        val exp = prefs(ctx).getString("n|" + key, null)?.toLongOrNull() ?: return false
+        return System.currentTimeMillis() < exp
+    }
+
+    private fun saveMapping(ctx: Context, key: String, url: String) {
+        if (key.isBlank() || url.isBlank()) return
+        try {
+            prefs(ctx).edit()
+                .putString("m|" + key, (System.currentTimeMillis() + POS_TTL_MS).toString() + "|" + url)
+                .remove("n|" + key)
+                .apply()
+        } catch (e: Exception) { }
+    }
+
+    private fun saveNegative(ctx: Context, key: String) {
+        if (key.isBlank()) return
+        try {
+            prefs(ctx).edit()
+                .putString("n|" + key, (System.currentTimeMillis() + NEG_TTL_MS).toString())
+                .apply()
+        } catch (e: Exception) { }
+    }
+
+    // ---------- 네트워크 ----------
+
+    /** 상품명만으로 썸네일 검색. 네이버 모바일 이미지 검색 결과에서 상품명과 가장 잘 맞는 이미지를 고른다. */
+    private fun searchThumb(name: String, brand: String): String {
+        for (q in ThumbSearch.queryCandidates(name, brand)) {
+            val html = fetchText(ThumbSearch.naverSearchUrl(q), maxBytes = 500_000) ?: continue
+            val items = ThumbSearch.parseNaverItems(html)
+            if (items.isEmpty()) continue
+            val pick = ThumbSearch.pickBest(items, name) ?: continue
+            val thumb = ThumbSearch.resolveUrl(pick.thumb, "https://search.pstatic.net")
+            if (thumb.isNotBlank()) return thumb
+        }
+        return ""
+    }
+
+    private fun fetchOgImage(pageUrl: String): String {
+        val html = fetchText(pageUrl, maxBytes = 250_000, referer = originOf(pageUrl)) ?: return ""
+        return ThumbSearch.resolveUrl(ThumbSearch.parseOgImage(html), pageUrl)
+    }
+
+    private fun fetchText(
+        url: String, maxBytes: Int = 400_000, referer: String = ""
+    ): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 7000
+            conn.readTimeout = 8000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", ThumbSearch.MOBILE_UA)
+            conn.setRequestProperty(
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+            )
+            conn.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9,en;q=0.8")
+            if (referer.isNotBlank()) conn.setRequestProperty("Referer", referer)
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                while (out.size() < maxBytes) {
+                    val n = input.read(buf, 0, minOf(buf.size, maxBytes - out.size()))
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (e: Exception) { }
+        }
+    }
+
+    private fun originOf(url: String): String = try {
+        val u = URL(url)
+        u.protocol + "://" + u.host + "/"
+    } catch (e: Exception) { "" }
+
+    /** CDN 이미지가 Referer 를 요구하는 경우가 있어 면세점 홈을 레퍼러로 붙인다. */
+    private fun refererFor(store: String, url: String): String {
+        val host = try { URL(url).host.lowercase() } catch (e: Exception) { "" }
         return when {
-            t.startsWith("https://") || t.startsWith("http://") -> t
-            t.startsWith("//") -> "https:$t"
+            host.contains("pstatic") || host.contains("naver") -> "https://m.search.naver.com/"
+            host.contains("ssgdfs") || store.contains("신세계") -> "https://www.ssgdfs.com/"
+            host.contains("lottedfs") || store.contains("롯데") -> "https://kor.lottedfs.com/"
+            host.contains("shilladfs") || host.contains("shilla") || store.contains("신라") -> "https://www.shilladfs.com/"
+            host.contains("hddfs") || store.contains("현대") -> "https://www.hddfs.com/"
             else -> ""
         }
     }
@@ -77,19 +245,23 @@ object ThumbLoader {
         if (f.exists() && f.length() > 64) BitmapFactory.decodeFile(f.absolutePath) else null
     } catch (e: Exception) { null }
 
-    private fun downloadAndCache(ctx: Context, url: String): Bitmap? {
+    private fun downloadAndCache(ctx: Context, url: String, referer: String = ""): Bitmap? {
         var conn: HttpURLConnection? = null
         return try {
             conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 7000
             conn.readTimeout = 7000
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+            conn.setRequestProperty("User-Agent", ThumbSearch.MOBILE_UA)
+            conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+            conn.setRequestProperty("Accept-Language", "ko-KR,ko;q=0.9")
+            if (referer.isNotBlank()) conn.setRequestProperty("Referer", referer)
             if (conn.responseCode !in 200..299) return null
             val bytes = conn.inputStream.use { it.readBytes() }
             if (bytes.size > 4_000_000 || bytes.size < 64) return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
             while (bounds.outWidth / sample > 240 && bounds.outHeight / sample > 240) sample *= 2
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -101,7 +273,7 @@ object ThumbLoader {
         } catch (e: Exception) {
             null
         } finally {
-            conn?.disconnect()
+            try { conn?.disconnect() } catch (e: Exception) { }
         }
     }
 
@@ -109,6 +281,7 @@ object ThumbLoader {
 
     private fun badge(category: String): Bitmap {
         val key = "badge:$category"
+        badgeMem.get(key)?.let { return it }
         mem.get(key)?.let { return it }
         val size = 144
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -142,7 +315,7 @@ object ThumbLoader {
             style = Paint.Style.FILL
         }
         drawIcon(c, ThumbCategory.iconKey(category), stroke, fill)
-        mem.put(key, bmp)
+        badgeMem.put(key, bmp)
         return bmp
     }
 

@@ -76,4 +76,18 @@ class PurchaseTest {
         assertEquals("1,234", Purchase.trimNum(1234.0))
         assertEquals("12.50", Purchase.trimNum(12.5))
     }
+
+    @Test
+    fun manualStatusAndProductUrlDefaultToOffAndEmpty() {
+        val legacy = Purchase(name = "립밤", status = "수령완료")
+        assertFalse(legacy.manualStatus)
+        assertEquals("", legacy.productUrl)
+
+        val item = Purchase(
+            name = "알로에99%촉촉수딩젤2", voucherNo = "0526122216700002", status = "수령완료",
+            manualStatus = true, productUrl = "https://www.ssgdfs.com/kr/product/123"
+        )
+        assertTrue(item.manualStatus)
+        assertEquals("https://www.ssgdfs.com/kr/product/123", item.productUrl)
+    }
 }

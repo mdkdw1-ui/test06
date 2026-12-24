@@ -88,7 +88,7 @@ class PurchaseAdapter(
             onToggleCheck: (Purchase) -> Unit
         ) {
             val banner = ImportParser.isUiTextName(p.name)
-            ThumbLoader.load(thumb, p.imageUrl, p.name, p.brand)
+            ThumbLoader.load(thumb, p.imageUrl, p.name, p.brand, p.store, p.productUrl)
 
             // 상품명: 버튼/UI 문구는 절대 노출하지 않는다
             name.text = when {
