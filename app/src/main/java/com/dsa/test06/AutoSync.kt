@@ -223,6 +223,10 @@ object AutoSync {
         val collectedItems = mutableListOf<Purchase>()
         var currentTab = ""
         var tabsFound = false
+        val tabCounts = mutableMapOf<String, Int>()
+        fun tabCountText(): String =
+            if (!tabsFound) "" else "온라인 " + (tabCounts["온라인"] ?: 0) +
+                "건 · 오프라인 " + (tabCounts["오프라인"] ?: 0) + "건"
         lateinit var web: WebView
 
         fun finish(result: String, a: Int = 0, u: Int = 0, note: String = "") {
@@ -245,11 +249,12 @@ object AutoSync {
 
         fun finishCollect() {
             if (collectedItems.isEmpty()) {
-                finish("empty", note = "확인 URL: ${lastSeenUrl.take(70)}")
+                finish("empty", note = tabCountText() +
+                    " 확인 URL: ${lastSeenUrl.take(70)}")
                 return
             }
             val (a, u) = merge(context, profile.name, store, collectedItems.toList())
-            finish("ok", a, u)
+            finish("ok", a, u, note = tabCountText())
         }
 
         lateinit var nextTabFn: () -> Unit
@@ -257,6 +262,7 @@ object AutoSync {
         fun readCurrentTab() {
             scrollStep(web, 0) {
                 readPage(web, store, currentTab) { items ->
+                    if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
                     OrderTabs.mergeCollected(collectedItems, items)
                     if (currentTab.isBlank()) {
                         tabQueue.clear()
@@ -290,6 +296,7 @@ object AutoSync {
                     tabsFound = true
                     handler.postDelayed({ if (!finished) readCurrentTab() }, 1600)
                 } else {
+                    tabCounts[currentTab] = 0
                     handler.postDelayed({ nextTabFn() }, 300)
                 }
             }
@@ -302,7 +309,11 @@ object AutoSync {
             tabQueue.clear()
             tabQueue.addAll(OrderTabs.channels)
             tabsFound = false
-            nextTabFn()
+            tabCounts.clear()
+            // 조회 기간 확장은 탭 수집 전에 한 번만 한다.
+            // 탭마다 조회하면 화면이 기본 온라인 탭으로 되돌아갈 수 있다.
+            web.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
+            handler.postDelayed({ if (!finished) nextTabFn() }, 1300)
         }
 
         fun probe() {
@@ -416,7 +427,6 @@ object AutoSync {
     }
 
     private fun scrollStep(web: WebView, step: Int, done: () -> Unit) {
-        if (step == 0) web.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
         val fractions = listOf(0.35, 0.7, 1.0, 0.0)
         if (step >= fractions.size) {
             handler.postDelayed({ done() }, 500); return
@@ -494,7 +504,8 @@ object AutoSync {
             val match = existing.firstOrNull { e ->
                 e.person == personName && e.store == it.store &&
                     ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
-                        (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank()))
+                        (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank() &&
+                            (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo)))
             }
             if (match == null) {
                 if (it.isReceived()) continue

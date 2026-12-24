@@ -7,16 +7,20 @@ object OrderTabs {
 function norm(t){return (t||'').replace(/\s+/g,' ').trim();}
 function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=16&&r.height>=12;}
 function chOf(t){
-  if(/SSGDF|마이픽|서비스|카테고리|이벤트|쿠폰/i.test(t))return '';
-  if(/^(온라인|인터넷면세점|온라인몰|온라인점)(주문|주문내역|구매)?\s*\(?\d*\s*건?\)?$/.test(t))return '온라인';
-  if(/^(오프라인|시내점|공항점|매장구매|오프라인몰|오프라인점)(주문|주문내역|구매)?\s*\(?\d*\s*건?\)?$/.test(t))return '오프라인';
+  var s=t.replace(/\s+/g,'');
+  if(/SSGDF|마이픽|MYPICK/i.test(s))return '';
+  if(/^(온라인|인터넷면세점|온라인몰|온라인점|인터넷점)(주문내역|구매내역|쇼핑내역|주문조회|구매조회|주문|구매|내역)?(보기)?\(?\d*건?\)?$/.test(s))return '온라인';
+  if(/^(오프라인|시내점|공항점|매장구매|현장구매|오프라인몰|오프라인점)(주문내역|구매내역|쇼핑내역|주문조회|구매조회|주문|구매|내역)?(보기)?\(?\d*건?\)?$/.test(s))return '오프라인';
   return '';
 }
-var want='""" + channel + """',els=document.querySelectorAll('a,button,li,span,div,[role=tab]'),best=null,bs=-1,fd={};
+var want='""" + channel + """',els=document.querySelectorAll('a,button,li,span,div,label,[role=tab]'),best=null,bs=-1,fd={};
 for(var i=0;i<els.length;i++){
   var e=els[i];if(e.closest&&e.closest('header,nav,footer'))continue;if(!vis(e))continue;
-  var t=norm(e.innerText||e.textContent||'');if(!t||t.length>22)continue;
-  var c=chOf(t);if(!c)continue;fd[c]=1;if(c!==want)continue;
+  var t=norm(e.innerText||e.textContent||'');if(!t||t.length>30)continue;
+  var c=chOf(t);
+  if(!c&&e.getAttribute){var dc=((e.getAttribute('data-channel')||'')+' '+(e.getAttribute('data-type')||'')+' '+(e.getAttribute('data-tab')||''));
+    if(/offline/i.test(dc))c='오프라인';else if(/online/i.test(dc))c='온라인';}
+  if(!c)continue;fd[c]=1;if(c!==want)continue;
   var sc=0,p=e.parentElement;
   for(var d=0;d<4&&p;d++){var pt=norm(p.innerText||'');if(pt.indexOf('온라인')>=0&&pt.indexOf('오프라인')>=0&&pt.length<140){sc+=18;break;}p=p.parentElement;}
   if(e.getAttribute&&e.getAttribute('role')==='tab')sc+=8;
@@ -51,14 +55,23 @@ return JSON.stringify({clicked:pk});
 
     fun readPageJs(): String = """(function(){try{
 function cl(t){return (t||'').replace(/[ \t]+/g,' ').trim();}
-function junk(t){return /SSGDF\s*서비스|마이픽|MYPICK|출석체크|등급\s*혜택|멤버십\s*혜택|쿠폰\s*다운|이벤트\s*안내|이용약관/i.test(t);}
+function junk(t){
+  var prices=t.match(/(?:US\$|USD|\$)\s*([0-9][0-9,.]*)/g)||[];
+  var onlyOne=prices.length>0&&prices.every(function(p){return parseFloat(p.replace(/[^0-9.]/g,''))<=1;});
+  var hasReal=prices.some(function(p){return parseFloat(p.replace(/[^0-9.]/g,''))>1;});
+  if(/SSGDF\s*서비스|마이픽|MYPICK/i.test(t))return onlyOne||(prices.length===0&&t.length<400);
+  if(/출석체크|등급\s*혜택|멤버십\s*혜택|쿠폰\s*다운|이벤트\s*안내|이용약관/i.test(t))return t.length<350&&!hasReal;
+  return false;
+}
 function chr(e){return e&&e.closest&&!!e.closest('header,nav,footer,[class*="gnb"],[class*="lnb"],[class*="footer"],[class*="banner"],[class*="mypick"],[class*="quick"]');}
 var pr=/(?:US\$|USD|\$)\s*[0-9]|[0-9][0-9,.]*\s*USD|[0-9,]{3,}\s*원/i;
 var mr=/주문번호|주문일|출국일|인도장|수령일|수령장소|교환권|항공편|편명/;
 var cards=[],seen={},all=document.querySelectorAll('li,article,tr,div,section');
 for(var i=0;i<all.length&&cards.length<250;i++){
   var e=all[i];if(chr(e))continue;var t=cl(e.innerText||'');
-  if(t.length<12||t.length>2000||!pr.test(t)||junk(t))continue;
+  if(t.length<12||t.length>2000||junk(t))continue;
+  var hasPrice=pr.test(t),hasMeta=mr.test(t);
+  if(!hasPrice&&!hasMeta)continue;
   var img=null,ims=e.querySelectorAll('img');
   for(var k=0;k<ims.length;k++){var sr=ims[k].currentSrc||ims[k].getAttribute('src')||ims[k].getAttribute('data-src')||ims[k].getAttribute('data-original')||'';
     if(sr&&!/icon|logo|badge|btn|arrow|blank|spacer/i.test(sr)&&(ims[k].naturalWidth||2)!==1){img=ims[k];break;}}
@@ -68,6 +81,8 @@ for(var i=0;i<all.length&&cards.length<250;i++){
   var nm=(ne?cl(ne.getAttribute('title')||ne.innerText||''):'')||alt;
   var rt=e.innerText||'',ls=rt.split('\n').map(cl).filter(Boolean);
   if(!img&&!nm&&ls.length<3)continue;
+  if(!hasPrice&&!img&&!nm)continue;
+  if(!hasPrice&&ls.length<3)continue;
   if((rt.replace(pr,'').match(/[가-힣a-zA-Z]/g)||[]).length<5)continue;
   var key=t.slice(0,180);if(seen[key])continue;seen[key]=1;
   var meta='',p=e.parentElement;

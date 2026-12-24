@@ -45,10 +45,16 @@ object ImportParser {
     )
     fun isJunkItem(p: Purchase): Boolean {
         val n = (p.brand + " " + p.name).lowercase().replace(Regex("\\s+"), " ").trim()
-        if (n.isBlank() || n.replace(" ", "") == "ssgdf" || n.startsWith("ssgdf")) return true
-        if (junkKw.any { n.contains(it) || n.replace(" ", "").contains(it.replace(" ", "")) }) return true
+        val compact = n.replace(" ", "")
+        if (n.isBlank() || compact == "ssgdf" || compact.startsWith("ssgdf")) return true
+        // 마이픽 안내 자체는 제외하되, 안내 문구와 실제 주문이 같은
+        // 컨테이너에 있어 상품명에 약한 안내 단어가 섞인 경우는 살린다
+        if (compact.contains("마이픽") || compact.contains("mypick")) return true
+        val weakKw = junkKw.filter { it !in listOf("ssgdf서비스", "ssgdf 서비스", "마이픽", "mypick") }
+        if (weakKw.any { compact == it.replace(" ", "") }) return true
         if (p.priceUsd in 0.01..1.0 && p.priceKrw <= 0 &&
-            (n.contains("서비스") || n.contains("픽") || n.contains("쿠폰"))) return true
+            (n.contains("서비스") || n.contains("픽") || n.contains("쿠폰") ||
+                weakKw.any { compact.contains(it.replace(" ", "")) })) return true
         return p.name.length <= 2 && p.brand.isBlank()
     }
 
@@ -139,8 +145,7 @@ object ImportParser {
 
         val (saleUsd, listUsd) = usdPrices(body)
         val krw = krwPrice(body)
-        if (saleUsd <= 0 && krw <= 0) return null
-        if (isTotalOnly(bodyLines)) return null
+        if ((saleUsd > 0 || krw > 0) && isTotalOnly(bodyLines)) return null
 
         var brand = Regex("(?:브랜드|BRAND)[:\\s]*([^\\n|/]{1,30})", RegexOption.IGNORE_CASE)
             .find(body)?.groupValues?.get(1)?.trim() ?: ""
@@ -153,6 +158,16 @@ object ImportParser {
             name = bracket.groupValues[2].trim()
         }
         if (name.isBlank()) return null
+        // 가격 표기가 없는 오프라인 카드도 주문 메타가 있으면 수집한다
+        if (saleUsd <= 0 && krw <= 0) {
+            val metaText = body + " " + orderMeta
+            val hasMeta = findOrderNo(metaText).isNotBlank() ||
+                firstDate(metaText).isNotBlank() ||
+                flightRe.containsMatchIn(metaText) ||
+                findLocation(metaText).isNotBlank() ||
+                statusWords.any { metaText.replace(" ", "").contains(it) }
+            if (!hasMeta) return null
+        }
 
         return Purchase(
             id = UUID.randomUUID().toString(),
@@ -239,8 +254,10 @@ object ImportParser {
             if (items.size >= 50) break
         }
 
-        val result = dedupe(items)
+        val result = dedupe(items).filterNot { isJunkItem(it) }
         if (result.isNotEmpty()) return result
+        val noPrice = parsePlainNoPrice(text, ctx)
+        if (noPrice.isNotEmpty()) return noPrice
         // 마지막 폴백: 총액 한 건이라도 (이름은 못 찾은 상태로 표시)
         val total = usdRe.findAll(text).mapNotNull {
             it.groupValues[1].replace(",", "").toDoubleOrNull()
@@ -256,6 +273,44 @@ object ImportParser {
             ))
         }
         return emptyList()
+    }
+
+    /** 가격 줄이 없는 일반 텍스트: 주문번호 줄 주변에서 상품명을 복원한다. */
+    private fun parsePlainNoPrice(text: String, ctx: Context): List<Purchase> {
+        val lines = text.lines().map { it.trim() }
+        val items = mutableListOf<Purchase>()
+        for (idx in lines.indices) {
+            if (!lines[idx].contains("주문번호")) continue
+            val orderNo = findOrderNo(lines[idx])
+            if (orderNo.isBlank()) continue
+            val from = maxOf(0, idx - 8)
+            val window = lines.subList(from, minOf(lines.size, idx + 6))
+            val windowText = window.joinToString("\n")
+            var name = bestNameLine(window, idx - from) ?: continue
+            var brand = ""
+            val bracket = Regex("^\\[([^\\]]{1,30})\\]\\s*(.+)$").find(name)
+            if (bracket != null) {
+                brand = bracket.groupValues[1].trim()
+                name = bracket.groupValues[2].trim()
+            }
+            items.add(Purchase(
+                id = UUID.randomUUID().toString(),
+                name = name, brand = brand,
+                option = findOption(window, name),
+                store = ctx.store,
+                channel = if (ctx.forceChannel) ctx.channel else detectChannel(windowText, ctx.channel),
+                orderNo = orderNo,
+                quantity = findQty(windowText),
+                pickupDate = labeledDate(windowText, listOf("출국일", "수령일", "인도일")) ?: ctx.pickupDate,
+                purchaseDate = labeledDate(windowText, listOf("주문일", "구매일", "결제일")) ?: ctx.purchaseDate,
+                flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
+                location = findLocation(windowText).ifBlank { ctx.location },
+                status = statusWords.firstOrNull { windowText.replace(" ", "").contains(it) } ?: "",
+                departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime }
+            ))
+            if (items.size >= 50) break
+        }
+        return dedupe(items).filterNot { isJunkItem(it) }
     }
 
     /**

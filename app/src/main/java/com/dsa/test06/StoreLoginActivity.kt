@@ -47,6 +47,11 @@ class StoreLoginActivity : AppCompatActivity() {
     private val collectedItems = mutableListOf<Purchase>()
     private var currentTab = ""
     private var tabsFound = false
+    private val tabCounts = mutableMapOf<String, Int>()
+
+    private fun tabCountText(): String =
+        if (!tabsFound) "" else "온라인 " + (tabCounts["온라인"] ?: 0) +
+            "건 · 오프라인 " + (tabCounts["오프라인"] ?: 0) + "건"
 
     // 주문내역으로 가는 링크 후보 (앞쪽일수록 우선)
     private val orderLinkTexts = listOf(
@@ -267,9 +272,13 @@ class StoreLoginActivity : AppCompatActivity() {
         tabQueue.clear()
         tabQueue.addAll(OrderTabs.channels)
         tabsFound = false
+        tabCounts.clear()
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
-        nextTab()
+        // 조회 기간 확장은 탭 수집 전에 한 번만 한다.
+        // 탭을 읽을 때마다 조회하면 화면이 기본 온라인 탭으로 되돌아갈 수 있다.
+        webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
+        handler.postDelayed({ if (!isFinishing) nextTab() }, 1300)
     }
 
     private fun nextTab() {
@@ -298,6 +307,7 @@ class StoreLoginActivity : AppCompatActivity() {
                 handler.postDelayed({ scrollStep(collectAuto, 0) }, 1600)
             } else {
                 // 이 탭이 없는 화면이면 다음 탭으로 넘어간다
+                tabCounts[currentTab] = 0
                 handler.postDelayed({ nextTab() }, 300)
             }
         }
@@ -312,10 +322,11 @@ class StoreLoginActivity : AppCompatActivity() {
                 handler.postDelayed({ extract(auto = true) }, 2000)
             } else if (collectAuto) {
                 setGuide("주문내역 화면에서 면세품을 자동으로 읽지 못했습니다. " +
-                    "목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
+                    tabCountText() + " 목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
             } else {
                 AlertDialog.Builder(this).setTitle("가져오기")
-                    .setMessage("온라인·오프라인 주문내역에서 구매 내역을 찾지 못했습니다. 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
+                    .setMessage("온라인·오프라인 주문내역에서 구매 내역을 찾지 못했습니다. " +
+                        tabCountText() + " 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
                     .setPositiveButton("확인", null).show()
             }
             return
@@ -325,7 +336,6 @@ class StoreLoginActivity : AppCompatActivity() {
 
     private fun scrollStep(auto: Boolean, step: Int) {
         if (isFinishing) { extracting = false; collecting = false; return }
-        if (step == 0) webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
         val fractions = listOf(0.35, 0.7, 1.0, 0.0)
         if (step >= fractions.size) {
             handler.postDelayed({ readPage(auto) }, 500)
@@ -405,6 +415,7 @@ class StoreLoginActivity : AppCompatActivity() {
             } else {
                 ImportParser.parse(sb.toString(), storeName, channelHint = "온라인")
             }
+            if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
             OrderTabs.mergeCollected(collectedItems, items)
             if (currentTab.isBlank()) {
                 // 탭 없는 화면 단일 수집이 끝났다
@@ -424,7 +435,8 @@ class StoreLoginActivity : AppCompatActivity() {
         fun isDup(it: Purchase): Boolean = existing.any { e ->
             e.person == personName && e.store == it.store &&
                 ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
-                    (e.name == it.name && e.priceUsd == it.priceUsd))
+                    (e.name == it.name && e.priceUsd == it.priceUsd &&
+                        (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo)))
         }
         val labels = items.map {
             (if (it.isReceived()) "[수령·완료 제외] " else "") + (if (isDup(it)) "[이미 있음] " else "") + it.detailLabel() +
@@ -434,7 +446,8 @@ class StoreLoginActivity : AppCompatActivity() {
         val checked = BooleanArray(items.size) { i -> !isDup(items[i]) && !items[i].isReceived() }
         dialogShowing = true
         AlertDialog.Builder(this)
-            .setTitle(personName + " 님 " + storeName + " 면세품 " + items.size + "건")
+            .setTitle(personName + " 님 " + storeName + " 면세품 " + items.size + "건" +
+                if (tabCountText().isNotBlank()) " (" + tabCountText() + ")" else "")
             .setMultiChoiceItems(labels, checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("선택 추가") { _, _ ->
                 dialogShowing = false
