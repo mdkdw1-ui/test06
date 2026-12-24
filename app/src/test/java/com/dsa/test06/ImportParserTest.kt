@@ -469,4 +469,120 @@ $krw
         assertEquals("주문완료", ImportParser.detectStatus(ssgStatusFilterLine + "\n주문상태 주문완료"))
         assertEquals("상품이동중", ImportParser.detectStatus(ssgStatusFilterLine + "\n주문상태 상품이동중"))
     }
+
+    // ---- v1.23: 버튼/UI 문구 블랙리스트 · 유효 주문 · 로드 마이그레이션 ----
+
+    @Test
+    fun uiButtonTextsAreRecognizedAsNotProductNames() {
+        listOf("전자영수증 / 교환권 보기", "전자영수증", "교환권 보기", "출국정보변경", "선택", "상세보기", "영수증 보기").forEach {
+            assertTrue("'$it' 는 UI 문구여야 함", ImportParser.isUiTextName(it))
+        }
+        listOf("알로에99%촉촉수딩젤2", "윤조에센스 90ml", "조말론 우드 세이지 앤 씨 솔트 코롱", "교환권 세트").forEach {
+            assertFalse("'$it' 는 상품명이어야 함", ImportParser.isUiTextName(it))
+        }
+    }
+
+    @Test
+    fun blockWhoseNameHintIsButtonTextFallsBackToRealProductName() {
+        val block = """
+===ITEM===
+NAMEHINT: 전자영수증 / 교환권 보기
+ORDERMETA: 구매일 2026.12.22 | 수령장소 명동점 | 교환권번호 0526122216700002 | 출국일 2027.02.15 | 출국시간 16:05 | 편명 MU268 | 주문상태 주문완료 | 신세계면세점
+전자영수증 / 교환권 보기
+알로에99%촉촉수딩젤2
+2026.12.22
+명동점
+0526122216700002
+${'$'}2
+2,681원
+주문완료
+===FULL===
+""".trimIndent()
+        val items = ImportParser.parse(block, "신세계면세점", "오프라인", forceChannel = true)
+        assertEquals(1, items.size)
+        val p = items[0]
+        assertEquals("알로에99%촉촉수딩젤2", p.name)
+        assertEquals("2027-02-15", p.pickupDate)
+        assertEquals("2026-12-22", p.purchaseDate)
+        assertEquals("MU268", p.flightNo)
+        assertEquals("16:05", p.departureTime)
+        assertEquals("명동점", p.location)
+        assertEquals("0526122216700002", p.voucherNo)
+        assertFalse(ImportParser.isUiTextName(p.name))
+    }
+
+    @Test
+    fun blockWithOnlyButtonTextLeftProducesNoItem() {
+        val block = """
+===ITEM===
+NAMEHINT: 전자영수증 / 교환권 보기
+ORDERMETA: 교환권번호 0526122216700002 | 신세계면세점
+전자영수증 / 교환권 보기
+출국정보변경
+상세보기
+${'$'}2
+===FULL===
+""".trimIndent()
+        val items = ImportParser.parse(block, "신세계면세점", "오프라인", forceChannel = true)
+        assertTrue(items.none { ImportParser.isUiTextName(it.name) })
+    }
+
+    @Test
+    fun validOrderRequiresAtLeastTwoOfNamePriceVoucher() {
+        assertFalse(ImportParser.isValidOrder(Purchase(name = "알로에99%촉촉수딩젤2")))
+        assertTrue(ImportParser.isValidOrder(Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0)))
+        assertTrue(ImportParser.isValidOrder(Purchase(name = "알로에99%촉촉수딩젤2", voucherNo = "V1")))
+        assertTrue(ImportParser.isValidOrder(Purchase(name = "알로에99%촉촉수딩젤2", priceKrw = 2681.0, voucherNo = "V1")))
+        // 가격+교환권 2개면 유효 주문(상품명만 없는 카드)
+        assertTrue(ImportParser.isValidOrder(Purchase(priceUsd = 2.0, voucherNo = "V1")))
+        assertFalse(ImportParser.isValidOrder(Purchase(name = "전자영수증 / 교환권 보기", priceUsd = 2.0)))
+    }
+
+    @Test
+    fun sanitizeStoredBlanksUiTitleAndWrongSameDayPastDeparture() {
+        val today = java.time.LocalDate.of(2026, 12, 25)
+        val list = mutableListOf(
+            Purchase(name = "전자영수증 / 교환권 보기", voucherNo = "0526122216700002", priceUsd = 2.0,
+                priceKrw = 2681.0, purchaseDate = "2026-12-22", pickupDate = "2026-12-22",
+                status = "주문완료", store = "신세계면세점", person = "박현주"),
+            Purchase(name = "알로에99%촉촉수딩젤2", voucherNo = "OK1", priceUsd = 2.0,
+                purchaseDate = "2026-12-20", pickupDate = "2027-02-15", status = "주문완료", person = "박현주")
+        )
+        assertTrue(ImportParser.sanitizeStored(list, today))
+        assertEquals("", list[0].name)
+        assertEquals("", list[0].pickupDate)
+        assertEquals("2026-12-22", list[0].purchaseDate)
+        // 정상 항목은 그대로
+        assertEquals("알로에99%촉촉수딩젤2", list[1].name)
+        assertEquals("2027-02-15", list[1].pickupDate)
+        // 다시 돌려도 바뀌는 게 없다
+        assertFalse(ImportParser.sanitizeStored(list, today))
+    }
+
+    @Test
+    fun sanitizeStoredMergesDuplicateOrderKeepingRealName() {
+        val today = java.time.LocalDate.of(2026, 12, 25)
+        val list = mutableListOf(
+            Purchase(name = "전자영수증 / 교환권 보기", voucherNo = "0526122216700002", priceUsd = 2.0,
+                priceKrw = 2681.0, purchaseDate = "2026-12-22", pickupDate = "2026-12-22",
+                status = "주문완료", store = "신세계면세점", person = "박현주"),
+            Purchase(name = "알로에99%촉촉수딩젤2", voucherNo = "0526122216700002", priceUsd = 2.0,
+                priceKrw = 2681.0, purchaseDate = "2026-12-22", pickupDate = "2027-02-15", flightNo = "MU268",
+                location = "명동점", status = "주문완료", store = "신세계면세점", person = "박현주")
+        )
+        assertTrue(ImportParser.sanitizeStored(list, today))
+        assertEquals(1, list.size)
+        assertEquals("알로에99%촉촉수딩젤2", list[0].name)
+        assertEquals("2027-02-15", list[0].pickupDate)
+        assertEquals("MU268", list[0].flightNo)
+        assertEquals("명동점", list[0].location)
+    }
+
+    @Test
+    fun readPageJsGuardsAgainstButtonTextNamesAndCountsOnlyValidOrders() {
+        val js = OrderTabs.readPageJs()
+        listOf("uiTextRe", "nScore", "pScore", "vScore", "stateLiText", "b[aria-label],[aria-label]", "docImgs").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+    }
 }

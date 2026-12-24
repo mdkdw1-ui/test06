@@ -1,5 +1,6 @@
 package com.dsa.test06
 
+import java.time.LocalDate
 import java.util.UUID
 
 /**
@@ -111,6 +112,104 @@ object ImportParser {
         "멤버십", "등급혜택", "출석체크", "이벤트", "기획전", "고객센터", "이용약관"
     )
 
+    // ---- 버튼/UI 문구 블랙리스트 ----
+    // 예전 버전이 신세계 오프라인 카드의 버튼 글자를 상품명으로 저장한 문제(2026-12-25 실기기 확인).
+    // 이런 문구는 상품명 후보로도, 저장된 제목으로도 절대 쓰지 않는다.
+    private val uiExactNames = listOf(
+        "전자영수증", "전자영수증보기", "전자영수증/교환권보기", "교환권", "교환권보기",
+        "교환권조회", "출국정보", "출국정보변경", "선택", "상세보기", "주문상세", "주문상세보기",
+        "더보기", "목록", "닫기", "영수증", "영수증보기", "구매내역", "주문내역",
+        "주문/인도내역", "주문·인도내역", "인도내역", "주문취소", "취소신청", "장바구니",
+        "바로구매", "리뷰", "배송조회", "펼치기", "이전", "다음"
+    )
+    private val uiContainsNames = listOf(
+        "전자영수증", "교환권보기", "출국정보변경", "상세보기", "영수증보기"
+    )
+
+    private fun compactUi(s: String): String = s.replace(Regex("[\\s/·|\\-_]+"), "")
+
+    /** 버튼/UI 문구를 상품명으로 오인한 값인지. */
+    fun isUiTextName(raw: String): Boolean {
+        val c = compactUi(raw).lowercase()
+        if (c.isEmpty()) return false
+        if (uiExactNames.any { compactUi(it).lowercase() == c }) return true
+        return uiContainsNames.any { c.contains(compactUi(it).lowercase()) }
+    }
+
+    /**
+     * 유효 주문 판정: 상품명·가격·교환권 중 최소 2개 이상 있어야 한다.
+     * (신세계 오프라인 목록에 섞여 있는 빈/안내 li.frmSel 한 건이 '13건'으로 세어지던 문제 방지)
+     */
+    fun isValidOrder(p: Purchase): Boolean {
+        var score = 0
+        if (p.name.isNotBlank() && !isUiTextName(p.name)) score++
+        if (p.priceUsd > 0.0 || p.priceKrw > 0.0) score++
+        if (p.voucherNo.isNotBlank()) score++
+        return score >= 2
+    }
+
+    /**
+     * 저장된 purchases.json을 불러올 때 1회 자동 교정.
+     *  - UI 문구로 저장된 제목("전자영수증 / 교환권 보기" 등)은 비워 다음 동기화가 진짜 이름으로 채우게 한다
+     *  - 구매일과 같은 값으로 잘못 들어간, 지난 미수령 출국일은 비워 '출국 지남' 오표시를 막는다
+     *  - 같은 주문(교환권/주문번호)이 중복이면 이름이 있는 쪽을 남긴다
+     * 반환값: 하나라도 고쳤으면 true.
+     */
+    fun sanitizeStored(list: MutableList<Purchase>, today: LocalDate = LocalDate.now()): Boolean {
+        var changed = false
+        val todayIso = today.toString()
+        for (p in list) {
+            if (p.name.isNotBlank() && isUiTextName(p.name)) { p.name = ""; changed = true }
+            if (p.isPendingPickup() && p.pickupDate.isNotBlank() && p.pickupDate == p.purchaseDate &&
+                PurchaseStats.isValidDate(p.pickupDate) && p.pickupDate < todayIso) {
+                p.pickupDate = ""; changed = true
+            }
+        }
+        // 같은 주문 중복 정리: 이름 있는 쪽을 남기고, 빈 정보는 서로 채운다
+        val keep = mutableListOf<Purchase>()
+        for (p in list) {
+            val keyId = orderIdentity(p)
+            if (keyId == null) { keep.add(p); continue }
+            val idx = keep.indexOfFirst { orderIdentity(it) == keyId }
+            if (idx < 0) { keep.add(p); continue }
+            val e = keep[idx]
+            when {
+                e.name.isBlank() && p.name.isNotBlank() -> { keep[idx] = p; changed = true }
+                e.name.isNotBlank() && p.name.isBlank() -> { changed = true }
+                else -> {
+                    var filled = false
+                    fun fill(old: String, new: String): String =
+                        if (old.isBlank() && new.isNotBlank()) { filled = true; new } else old
+                    e.brand = fill(e.brand, p.brand)
+                    e.option = fill(e.option, p.option)
+                    e.channel = fill(e.channel, p.channel)
+                    e.orderNo = fill(e.orderNo, p.orderNo)
+                    e.voucherNo = fill(e.voucherNo, p.voucherNo)
+                    e.location = fill(e.location, p.location)
+                    e.imageUrl = fill(e.imageUrl, p.imageUrl)
+                    e.flightNo = fill(e.flightNo, p.flightNo)
+                    e.departureTime = fill(e.departureTime, p.departureTime)
+                    e.pickupDate = fill(e.pickupDate, p.pickupDate)
+                    e.purchaseDate = fill(e.purchaseDate, p.purchaseDate)
+                    if (e.priceUsd <= 0 && p.priceUsd > 0) { e.priceUsd = p.priceUsd; filled = true }
+                    if (e.priceKrw <= 0 && p.priceKrw > 0) { e.priceKrw = p.priceKrw; filled = true }
+                    if (filled) changed = true
+                    changed = true // 중복 한 건을 합쳤으니 목록이 바뀐 것
+                }
+            }
+        }
+        if (keep.size != list.size) {
+            list.clear(); list.addAll(keep); changed = true
+        }
+        return changed
+    }
+
+    private fun orderIdentity(p: Purchase): String? = when {
+        p.voucherNo.isNotBlank() -> "V|" + p.person + "|" + p.store + "|" + p.voucherNo
+        p.orderNo.isNotBlank() -> "O|" + p.person + "|" + p.store + "|" + p.orderNo
+        else -> null
+    }
+
     fun isJunkItem(p: Purchase): Boolean {
         val n = (p.brand + " " + p.name).lowercase().replace(Regex("\\s+"), " ").trim()
         val compact = n.replace(" ", "")
@@ -196,7 +295,7 @@ object ImportParser {
         return parsePlain(full, ctx).filterNot { isJunkItem(it) }
     }
 
-    private val PICKUP_DATE_LABELS = listOf("출국일", "수령일", "수령예정일", "인도일", "인도예정일")
+    private val PICKUP_DATE_LABELS = listOf("출국일", "출국정보", "수령일", "수령예정일", "인도일", "인도예정일")
     private val PURCHASE_DATE_LABELS = listOf("주문일", "주문일자", "구매일", "결제일")
 
     private data class Context(
@@ -553,6 +652,7 @@ object ImportParser {
     private fun isBadName(name: String): Boolean {
         val t = cleanName(name)
         if (t.length < 2 || t.length > 90) return true
+        if (isUiTextName(t)) return true
         if (junkKw.any { t.lowercase().contains(it) }) return true
         if (usdRe.containsMatchIn(t) || krwRe.containsMatchIn(t) || krwWonRe.containsMatchIn(t)) return true
         if (dateRe.containsMatchIn(t)) return true

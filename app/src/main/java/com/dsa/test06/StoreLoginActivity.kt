@@ -78,6 +78,12 @@ class StoreLoginActivity : AppCompatActivity() {
             ?: Profiles.profileForName(this, personName).id
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // Android 15 edge-to-edge: 상태바·내비게이션바에 내용이 가리지 않게 inset을 패딩으로 적용
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
         guide = TextView(this).apply {
             text = personName + " 님 계정으로 " + storeName +
                 " 로그인하세요. 로그인이 끝나면 주문내역(면세품 목록)을 자동으로 확인해 가져옵니다."
@@ -659,6 +665,7 @@ class StoreLoginActivity : AppCompatActivity() {
                 add.forEach { it.person = personName }
                 AutoSync.saveOrderUrl(this, personId, storeName, webView.url)
                 existing.addAll(add)
+                ImportParser.sanitizeStored(existing)
                 PurchaseStore.save(this, existing)
                 Toast.makeText(this, add.size.toString() + "건 추가했습니다", Toast.LENGTH_SHORT).show()
                 finish()

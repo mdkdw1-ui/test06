@@ -735,50 +735,11 @@ object AutoSync {
 
     fun merge(context: Context, personName: String, store: String, items: List<Purchase>): Pair<Int, Int> {
         val existing = PurchaseStore.load(context)
-        var added = 0; var updated = 0
-        for (it in items) {
-            if (ImportParser.isJunkItem(it)) continue
-            if (it.store.isBlank()) it.store = store
-            val match = existing.firstOrNull { e ->
-                e.person == personName && e.store == it.store &&
-                    ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
-                        (e.voucherNo.isNotBlank() && e.voucherNo == it.voucherNo && e.name == it.name) ||
-                        (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank() &&
-                            (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo) &&
-                            (e.voucherNo.isBlank() || it.voucherNo.isBlank() || e.voucherNo == it.voucherNo)))
-            } ?: existing.firstOrNull { e ->
-                // 같은 주문번호/교환권이 다른 사람으로 저장돼 있으면 이 계정 주인으로 옮긴다
-                e.store == it.store && e.name == it.name &&
-                    ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo) ||
-                        (e.voucherNo.isNotBlank() && e.voucherNo == it.voucherNo))
-            }?.also { if (it.person != personName) { it.person = personName; updated++ } }
-            if (match == null) {
-                if (it.isReceived()) continue
-                it.person = personName
-                existing.add(it); added++
-            } else {
-                var changed = false
-                fun upd(old: String, new: String): String =
-                    if (new.isNotBlank() && new != old) { changed = true; new } else old
-                match.status = upd(match.status, it.status)
-                match.pickupDate = upd(match.pickupDate, it.pickupDate)
-                match.flightNo = upd(match.flightNo, it.flightNo)
-                match.location = upd(match.location, it.location)
-                match.brand = upd(match.brand, it.brand)
-                match.option = upd(match.option, it.option)
-                match.channel = upd(match.channel, it.channel)
-                match.orderNo = upd(match.orderNo, it.orderNo)
-                match.voucherNo = upd(match.voucherNo, it.voucherNo)
-                match.departureTime = upd(match.departureTime, it.departureTime)
-                match.imageUrl = upd(match.imageUrl, it.imageUrl)
-                if (it.listPriceUsd > 0 && it.listPriceUsd != match.listPriceUsd) {
-                    match.listPriceUsd = it.listPriceUsd; changed = true
-                }
-                if (changed) updated++
-            }
-        }
-        if (added > 0 || updated > 0) PurchaseStore.save(context, existing)
-        return added to updated
+        val result = PurchaseMerger.merge(existing, personName, store, items)
+        // 병합 뒤에도 남은 중복(이름 없는 옛 항목 등)을 한 번 더 정리한다
+        val cleaned = ImportParser.sanitizeStored(existing)
+        if (result.added > 0 || result.updated > 0 || cleaned) PurchaseStore.save(context, existing)
+        return result.added to result.updated
     }
 }
 

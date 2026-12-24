@@ -7,8 +7,6 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
-import java.text.NumberFormat
-import java.util.Locale
 
 sealed class Row {
     data class Header(val title: String) : Row()
@@ -17,7 +15,8 @@ sealed class Row {
 
 class PurchaseAdapter(
     private val onClick: (Purchase) -> Unit,
-    private val onLongClick: (Purchase) -> Unit
+    private val onLongClick: (Purchase) -> Unit,
+    private val onToggleCheck: (Purchase) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var rows: List<Row> = emptyList()
@@ -42,7 +41,7 @@ class PurchaseAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (val row = rows[position]) {
             is Row.Header -> (holder as HeaderVH).bind(row.title)
-            is Row.Item -> (holder as ItemVH).bind(row.purchase, onClick, onLongClick)
+            is Row.Item -> (holder as ItemVH).bind(row.purchase, onClick, onLongClick, onToggleCheck)
         }
     }
 
@@ -55,14 +54,15 @@ class PurchaseAdapter(
 
     class ItemVH(v: View) : RecyclerView.ViewHolder(v) {
         private val thumb: ImageView = v.findViewById(R.id.itemThumb)
+        private val check: TextView = v.findViewById(R.id.itemCheck)
         private val name: TextView = v.findViewById(R.id.itemName)
         private val channel: TextView = v.findViewById(R.id.itemChannel)
         private val status: TextView = v.findViewById(R.id.itemStatus)
         private val dday: TextView = v.findViewById(R.id.itemDday)
-        private val detail: TextView = v.findViewById(R.id.itemDetail)
+        private val sub: TextView = v.findViewById(R.id.itemSub)
         private val meta: TextView = v.findViewById(R.id.itemMeta)
-        private val price: TextView = v.findViewById(R.id.itemPrice)
-        private val date: TextView = v.findViewById(R.id.itemDate)
+        private val priceUsd: TextView = v.findViewById(R.id.itemPriceUsd)
+        private val priceKrw: TextView = v.findViewById(R.id.itemPriceKrw)
 
         private fun pill(tv: TextView, text: String, bg: Int, color: Int) {
             if (text.isBlank()) { tv.visibility = View.GONE; return }
@@ -72,12 +72,34 @@ class PurchaseAdapter(
             tv.setTextColor(color)
         }
 
-        fun bind(p: Purchase, onClick: (Purchase) -> Unit, onLongClick: (Purchase) -> Unit) {
-            ThumbLoader.load(thumb, p.imageUrl, p.name, p.brand)
-            name.text = buildString {
-                if (p.brand.isNotBlank()) append(p.brand + " ")
-                append(p.name.ifBlank { "(상품명 없음)" })
+        private fun shortDate(date: String): String = when {
+            date.isBlank() -> "미정"
+            date.length >= 10 -> {
+                // YYYY-MM-DD → MM/DD (또는 구매일은 YY/MM/DD)
+                date.substring(5, 7) + "/" + date.substring(8, 10)
             }
+            else -> date
+        }
+
+        fun bind(
+            p: Purchase,
+            onClick: (Purchase) -> Unit,
+            onLongClick: (Purchase) -> Unit,
+            onToggleCheck: (Purchase) -> Unit
+        ) {
+            val banner = ImportParser.isUiTextName(p.name)
+            ThumbLoader.load(thumb, p.imageUrl, p.name, p.brand)
+
+            // 상품명: 버튼/UI 문구는 절대 노출하지 않는다
+            name.text = when {
+                banner || p.name.isBlank() -> "(상품명 동기화 필요)"
+                p.brand.isNotBlank() && !p.name.contains(p.brand) -> p.brand + " " + p.name
+                else -> p.name
+            }
+            name.setTextColor(
+                if (banner || p.name.isBlank()) Color.parseColor("#7C8DA8")
+                else Color.parseColor("#F5F7FB")
+            )
 
             // 구분 배지 (온라인/오프라인/출국장/입국장)
             when (p.channel) {
@@ -107,58 +129,68 @@ class PurchaseAdapter(
                 else -> pill(dday, "D-$days", R.drawable.bg_pill_neutral, Color.parseColor("#A9B8D0"))
             }
 
-            detail.text = buildString {
-                if (p.option.isNotBlank()) append("옵션 " + p.option)
-                if (p.purchaseDate.isNotBlank()) {
-                    if (isNotEmpty()) append(" · ")
-                    append("구매 " + p.purchaseDate)
+            // 두 번째 줄: 면세점 · 지점 · 출국 02/15 16:05 MU268
+            sub.text = buildList {
+                add(p.store.ifBlank { "면세점 미정" })
+                if (p.location.isNotBlank()) add(p.location)
+                val dep = buildString {
+                    append("출국 " + shortDate(p.pickupDate))
+                    if (p.departureTime.isNotBlank()) append(" " + p.departureTime)
+                    if (p.flightNo.isNotBlank()) append(" " + p.flightNo)
                 }
-            }
-            detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
+                add(dep)
+            }.joinToString(" · ")
 
-            meta.text = buildString {
-                append(p.store.ifBlank { "면세점 미정" })
-                if (p.quantity > 1) append(" · 수량 " + p.quantity)
-                if (p.orderNo.isNotBlank()) append(" · 주문 " + p.orderNo)
-                if (p.voucherNo.isNotBlank()) append(" · 교환권 " + p.voucherNo)
+            // 세 번째 줄: 옵션 · 구매 12/22 · 교환권/주문번호 · 수량
+            meta.text = buildList {
+                if (p.option.isNotBlank()) add(p.option)
+                if (p.purchaseDate.isNotBlank()) add("구매 " + shortDate(p.purchaseDate))
+                if (p.voucherNo.isNotBlank()) add("교환권 " + p.voucherNo)
+                if (p.orderNo.isNotBlank()) add("주문 " + p.orderNo)
+                if (p.quantity > 1) add("×" + p.quantity)
+            }.joinToString(" · ")
+            meta.visibility = if (meta.text.isEmpty()) View.GONE else View.VISIBLE
+
+            // 우측 금액: USD 크게 + KRW 작게
+            if (p.priceUsd > 0) {
+                priceUsd.text = PurchaseStats.formatUsd(p.priceUsd)
+                priceUsd.setTextColor(Color.parseColor("#F6DC9E"))
+            } else if (p.priceKrw > 0) {
+                priceUsd.text = PurchaseStats.formatKrw(p.priceKrw)
+                priceUsd.setTextColor(Color.parseColor("#F6DC9E"))
+            } else {
+                priceUsd.text = "—"
+                priceUsd.setTextColor(Color.parseColor("#7C8DA8"))
+            }
+            if (p.priceUsd > 0 && p.priceKrw > 0) {
+                priceKrw.visibility = View.VISIBLE
+                priceKrw.text = PurchaseStats.formatKrw(p.priceKrw)
+            } else {
+                priceKrw.visibility = View.GONE
             }
 
-            price.text = buildString {
-                if (p.priceUsd <= 0 && p.priceKrw <= 0) {
-                    append("가격 미확인")
-                    return@buildString
-                }
-                if (p.priceUsd > 0) {
-                    append("USD " + NumberFormat.getNumberInstance(Locale.US).format(p.priceUsd))
-                    if (p.listPriceUsd > p.priceUsd) {
-                        val pct = ((1 - p.priceUsd / p.listPriceUsd) * 100).toInt()
-                        append("  (정가 $" + Purchase.trimNum(p.listPriceUsd) + ", " + pct + "% 할인)")
-                    }
-                }
-                if (p.priceKrw > 0) {
-                    if (p.priceUsd > 0) append("  /  ")
-                    append("₩" + NumberFormat.getNumberInstance(Locale.KOREA).format(p.priceKrw.toLong()))
-                }
+            // 원형 체크: 미수령 ↔ 수령완료 토글
+            val done = p.isReceived() && !p.isCanceled()
+            check.isSelected = done
+            check.text = when {
+                done -> "✓"
+                p.isCanceled() -> "✕"
+                else -> ""
             }
-            price.setTextColor(if (p.priceUsd <= 0 && p.priceKrw <= 0) Color.parseColor("#7C8DA8") else Color.parseColor("#F6DC9E"))
-
-            date.text = buildString {
-                append("출발 " + p.pickupDate.ifBlank { "미정" })
-                if (p.departureTime.isNotBlank()) append(" " + p.departureTime)
-                if (p.flightNo.isNotBlank()) append(" · " + p.flightNo)
-                if (p.location.isNotBlank()) append(" · 📍" + p.location)
-            }
-            date.setTextColor(
+            check.setTextColor(
                 when {
-                    p.isPendingPickup() && days == 0L -> Color.parseColor("#FCA5A5")
-                    p.isPendingPickup() && days != null && days in 1L..3L -> Color.parseColor("#FBBF24")
-                    else -> Color.parseColor("#A9B8D0")
+                    done -> Color.parseColor("#1B1407")
+                    p.isCanceled() -> Color.parseColor("#A9B8D0")
+                    else -> Color.parseColor("#E8C57A")
                 }
             )
+            check.contentDescription =
+                if (done) "수령완료 → 미수령으로 되돌리기" else "수령완료로 표시"
+            check.setOnClickListener { onToggleCheck(p) }
+
             itemView.alpha = when {
                 p.isCanceled() -> 0.55f
-                p.status.isBlank() && p.isReceived() -> 0.7f
-                days != null && days < 0L && !p.isReceived() -> 0.8f
+                p.isPendingPickup() && days != null && days < 0L -> 0.85f
                 else -> 1.0f
             }
             itemView.setOnClickListener { onClick(p) }

@@ -20,8 +20,8 @@ defaultConfig {
 applicationId = "com.dsa.test06"
 minSdk = 26
 targetSdk = 35
-versionCode = 122
-versionName = "1.22"
+versionCode = 123
+versionName = "1.23"
 ndk { abiFilters += "arm64-v8a" }
 }
 
@@ -61,6 +61,12 @@ targetCompatibility = JavaVersion.VERSION_17
 
 kotlinOptions {
 jvmTarget = "17"
+}
+
+// 단위 테스트 JVM이 스레드/메모리를 과하게 잡지 않도록 제한 (저사양/제한 환경에서도 안정적으로 실행)
+tasks.withType<Test>().configureEach {
+maxHeapSize = "512m"
+jvmArgs("-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2", "-XX:CICompilerCount=2", "-Xss512k")
 }
 }
 

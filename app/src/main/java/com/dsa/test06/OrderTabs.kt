@@ -272,6 +272,12 @@ var allStatusRe=/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료
 //   .stateList strong.tit=교환권번호→.dateInfo / b[aria-label=출국일|출국시간|편명] /
 //   span.state(주문상태) / em.dollar(달러) / em.won(원화)
 function stxt(e){return e?((e.textContent||'')+'').replace(/\s+/g,' ').trim():'';}
+var uiTextRe=/전자\s*영수증|교환권\s*보기|출국\s*정보\s*변경|^선택$|상세\s*보기|영수증\s*보기/;
+function goodSrc(img){return img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||img.getAttribute('data-lazy-src')||img.getAttribute('data-img')||''):'';}
+function okImg(src){return !!src&&!/icon|logo|badge|btn|arrow|blank|spacer|sprite/i.test(src);}
+var docImgs=[];
+var dimgs=document.querySelectorAll('img');
+for(var di=0;di<dimgs.length&&di<300;di++){var ds=goodSrc(dimgs[di]);if(okImg(ds))docImgs.push({src:ds,alt:cl(dimgs[di].alt||dimgs[di].title||'')});}
 function stateVal(card,label){
   var lis=card.querySelectorAll('.stateList li');
   for(var q=0;q<lis.length;q++){
@@ -283,13 +289,24 @@ function stateVal(card,label){
   }
   return '';
 }
+function stateLiText(card,label){
+  var lis=card.querySelectorAll('.stateList li');
+  for(var q=0;q<lis.length;q++){
+    var tit=stxt(lis[q].querySelector('strong.tit'));
+    if(tit&&tit.replace(/\s+/g,'').indexOf(label)>=0)return stxt(lis[q]);
+  }
+  return '';
+}
 var sCards=[],sSeen={};
 var slis=document.querySelectorAll('li.frmSel');
 for(var s=0;s<slis.length&&sCards.length<120;s++){
   var li=slis[s];
   if(li.querySelector('li.frmSel'))continue;
-  var nmEl=li.querySelector('strong.name');
-  if(!nmEl||!li.querySelector('.stateList'))continue;
+  if(!li.querySelector('.stateList'))continue;
+  var nmEl=li.querySelector('strong.name')||li.querySelector('[class*="prod_name"],[class*="prd_name"],[class*="goods_name"]');
+  var name=nmEl?stxt(nmEl):'';
+  if(!name){var an=li.querySelector('a[title]');name=an?cl(an.getAttribute('title')||''):'';}
+  if(!name||uiTextRe.test(name))continue;
   var bill='';
   var cb=li.querySelector('input[name="checkprod"]');
   if(cb)bill=cb.getAttribute('data-bill_no')||'';
@@ -297,12 +314,21 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   var voucher=stateVal(li,'교환권번호')||bill||'';
   var branch=stxt(li.querySelector('.prodFlag .flag.branch,.prodFlag .branch,.flag.branch'))||stxt(li.querySelector('.prodFlag'));
   var depDate='',depTime='',flight='';
-  var bels=li.querySelectorAll('b[aria-label]');
+  var bels=li.querySelectorAll('b[aria-label],[aria-label]');
   for(var bi=0;bi<bels.length;bi++){
     var al=bels[bi].getAttribute('aria-label')||'',bv=stxt(bels[bi]);
-    if(al.indexOf('출국일')>=0)depDate=bv;
-    else if(al.indexOf('출국시간')>=0||al.indexOf('시간')>=0)depTime=bv;
-    else if(al.indexOf('편명')>=0)flight=bv;
+    if(!bv)continue;
+    if(al.indexOf('출국일')>=0){if(/20\d{2}\s*[.\-\/]\s*\d{1,2}\s*[.\-\/]\s*\d{1,2}/.test(bv))depDate=bv;else if(!depDate)depDate=bv;}
+    else if(al.indexOf('출국시간')>=0||al.indexOf('시간')>=0){if(/\d{1,2}:\d{2}/.test(bv))depTime=bv;}
+    else if(al.indexOf('편명')>=0||al.indexOf('항공편')>=0){if(/^[A-Z]{2}\d{3,4}$/.test(bv.replace(/\s+/g,'')))flight=bv.replace(/\s+/g,'');}
+  }
+  if(!depDate||!flight||!depTime){
+    var dtxt=stateLiText(li,'출국정보');
+    if(dtxt){
+      if(!depDate){var dm=dtxt.match(/(20\d{2})[.\-\/]\s*(\d{1,2})[.\-\/]\s*(\d{1,2})/);if(dm)depDate=dm[1]+'.'+('0'+dm[2]).slice(-2)+'.'+('0'+dm[3]).slice(-2);}
+      if(!depTime){var tm=dtxt.match(/([01]?\d|2[0-3]):([0-5]\d)/);if(tm)depTime=('0'+tm[1]).slice(-2)+':'+tm[2];}
+      if(!flight){var fm=dtxt.match(/\b([A-Z]{2}\d{3,4})\b/);if(fm)flight=fm[1];}
+    }
   }
   var stateEl=li.querySelector('.stateList .state');
   var status=stateEl?stxt(stateEl):'';
@@ -312,10 +338,18 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   var krw=krwEl?stxt(krwEl):'';
   var dateEl=li.querySelector('em.date');
   var pd=dateEl?stxt(dateEl):'';
-  var img=li.querySelector('img');
-  var isrc=img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||''):'';
-  var name=stxt(nmEl);
-  if(!name)continue;
+  var isrc='';
+  var ims=li.querySelectorAll('img');
+  for(var k=0;k<ims.length;k++){var sr=goodSrc(ims[k]);if(okImg(sr)){isrc=sr;break;}}
+  if(!isrc){
+    var nl=name.replace(/\s+/g,'');
+    for(var di2=0;di2<docImgs.length;di2++){var al2=docImgs[di2].alt.replace(/\s+/g,'');if(al2&&(al2.indexOf(nl)>=0||nl.indexOf(al2)>=0)){isrc=docImgs[di2].src;break;}}
+  }
+  if(!isrc){var raw=li.outerHTML||'';var um=raw.match(/https?:\/\/[^"'\s)]+\.(?:jpg|jpeg|png|webp)/i);if(um&&okImg(um[0]))isrc=um[0];}
+  var nScore=(name&&!uiTextRe.test(name))?1:0;
+  var pScore=(/\d/.test(usd)||/\d/.test(krw))?1:0;
+  var vScore=voucher?1:0;
+  if(nScore+pScore+vScore<2)continue;
   var dedupKey=voucher||(name+'|'+pd+'|'+usd+'|'+krw);
   if(sSeen[dedupKey])continue;sSeen[dedupKey]=1;
   var mp=[];
@@ -328,7 +362,7 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   if(status)mp.push('주문상태 '+status);
   mp.push('신세계면세점');
   var ptext=[name,pd,branch,voucher,depDate,depTime,flight,status,usd,krw].filter(function(x){return !!x;}).join('\n');
-  sCards.push({name:name,img:isrc,meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!img,
+  sCards.push({name:name,img:isrc,meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!isrc,
     structured:{voucher:voucher,branch:branch,depDate:depDate,depTime:depTime,flight:flight,status:status,usd:usd,krw:krw,date:pd}});
 }
 var cards=[],seen={};
@@ -347,6 +381,8 @@ for(var i=0;i<all.length&&cards.length<300;i++){
   var isrc=img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||img.getAttribute('data-lazy-src')||''):'';
   var ne=e.querySelector('[class*="prd_name"],[class*="prdName"],[class*="goods_name"],[class*="goodsName"],[class*="item_name"],[class*="prd_tit"],[class*="prd_nm"],[class*="goods_tit"],[class*="item_tit"],[class*="product_name"],a[title]');
   var nm=(ne?cl(ne.getAttribute('title')||ne.innerText||ne.textContent||''):'')||alt;
+  if(nm&&uiTextRe.test(cl(nm)))nm='';
+  if(nm===''&&alt&&!uiTextRe.test(cl(alt)))nm=cl(alt);
   var rt=etext(e),ls=rt.split('\n').map(cl).filter(Boolean);
   if(ls.length<2)ls=t.split(/\s{2,}|(?=주문번호)|(?=출국일)|(?=\$)/).map(cl).filter(Boolean);
   if(!img&&!nm&&ls.length<3)continue;
@@ -360,6 +396,7 @@ for(var i=0;i<all.length&&cards.length<300;i++){
       // 상태 필터 줄(전체·주문완료·수령완료…)은 이 주문의 상태가 아니다
       var sw=(x.replace(/\s+/g,'').match(allStatusRe)||[]);
       if(sw.length>=2)return false;
+      if(uiTextRe.test(x))return false;
       if(/전체|조회|필터|상태별/.test(x)&&sw.length)return false;
       return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||stRe.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
     }).slice(0,10);if(ml.length){meta=ml.join(' | ');break;}}p=p.parentElement;}
@@ -393,6 +430,7 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
     fun mergeCollected(collected: MutableList<Purchase>, items: List<Purchase>) {
         for (it in items) {
             if (ImportParser.isJunkItem(it)) continue
+            if (!ImportParser.isValidOrder(it)) continue
             val idx = collected.indexOfFirst { e ->
                 val sameName = e.name.equals(it.name, ignoreCase = true) &&
                     e.priceUsd == it.priceUsd && e.priceKrw == it.priceKrw
@@ -427,9 +465,15 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                 val base = if (rank(it.channel) > rank(old.channel)) it else old
                 val other = if (base === old) it else old
                 fun fill(a: String, b: String) = a.ifBlank { b }
+                // 버튼 문구로 잘못 읽힌 제목은 진짜 상품명으로 교체한다
+                if ((base.name.isBlank() || ImportParser.isUiTextName(base.name)) &&
+                    other.name.isNotBlank() && !ImportParser.isUiTextName(other.name)) base.name = other.name
                 base.orderNo = fill(base.orderNo, other.orderNo)
                 base.voucherNo = fill(base.voucherNo, other.voucherNo)
-                base.pickupDate = fill(base.pickupDate, other.pickupDate)
+                // 구매일과 같게 잘못 들어간 출국일은, 다른 쪽이 구매일과 다른 진짜 출국일이면 그 값으로 바꿔요
+                if (base.pickupDate.isBlank()) base.pickupDate = other.pickupDate
+                else if (PurchaseStats.isValidDate(other.pickupDate) && other.pickupDate != other.purchaseDate &&
+                    (base.pickupDate == base.purchaseDate || base.pickupDate == other.purchaseDate)) base.pickupDate = other.pickupDate
                 base.purchaseDate = fill(base.purchaseDate, other.purchaseDate)
                 base.flightNo = fill(base.flightNo, other.flightNo)
                 base.departureTime = fill(base.departureTime, other.departureTime)
@@ -437,6 +481,8 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                 base.brand = fill(base.brand, other.brand)
                 base.option = fill(base.option, other.option)
                 base.imageUrl = fill(base.imageUrl, other.imageUrl)
+                if (base.priceUsd <= 0 && other.priceUsd > 0) base.priceUsd = other.priceUsd
+                if (base.priceKrw <= 0 && other.priceKrw > 0) base.priceKrw = other.priceKrw
                 // 상태: 비어 있으면 채우고, 잘못 읽힌 수령완료보다 진행 상태를 우선하며,
                 // 진행 상태끼리는 더 구체적인 쪽(인도장 도착 > 상품 준비 > 주문 완료)을 남긴다
                 if (other.status.isNotBlank() && (base.status.isBlank() ||

@@ -9,8 +9,8 @@
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
     app:cardBackgroundColor="@color/surface"
-    app:cardCornerRadius="16dp"
-    app:cardElevation="2dp"
+    app:cardCornerRadius="18dp"
+    app:cardElevation="0dp"
     app:strokeColor="@color/stroke"
     app:strokeWidth="1dp">
 
@@ -21,19 +21,42 @@
         android:orientation="horizontal"
         android:padding="12dp">
 
-        <com.google.android.material.imageview.ShapeableImageView
-            android:id="@+id/itemThumb"
-            android:layout_width="66dp"
-            android:layout_height="66dp"
-            android:layout_marginEnd="12dp"
-            android:background="@color/surface_light"
-            android:contentDescription="상품 썸네일"
-            android:scaleType="centerCrop"
-            app:shapeAppearanceOverlay="@style/ThumbShape" />
+        <!-- 썸네일 + 원형 체크 버튼 -->
+        <FrameLayout
+            android:layout_width="68dp"
+            android:layout_height="68dp">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/itemThumb"
+                android:layout_width="62dp"
+                android:layout_height="62dp"
+                android:layout_gravity="top|start"
+                android:contentDescription="상품 썸네일"
+                android:scaleType="centerCrop"
+                app:shapeAppearanceOverlay="@style/ThumbShape" />
+
+            <TextView
+                android:id="@+id/itemCheck"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_gravity="bottom|end"
+                android:background="@drawable/bg_check_selector"
+                android:clickable="true"
+                android:contentDescription="수령 상태 변경"
+                android:elevation="4dp"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="✓"
+                android:textColor="#1B1407"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -42,24 +65,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:lineSpacingExtra="1dp"
                 android:maxLines="2"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="15.5sp"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/itemChannel"
-                    style="@style/PillText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:textColor="@color/info_blue" />
 
                 <TextView
                     android:id="@+id/itemStatus"
@@ -67,6 +84,16 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="4dp"
+                    android:maxLines="1"
+                    android:textColor="@color/info_blue" />
+
+                <TextView
+                    android:id="@+id/itemChannel"
+                    style="@style/PillText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:maxLines="1"
                     android:textColor="@color/info_blue" />
 
                 <TextView
@@ -74,14 +101,17 @@
                     style="@style/PillText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:maxLines="1"
                     android:textColor="@color/warn_amber" />
             </LinearLayout>
 
             <TextView
-                android:id="@+id/itemDetail"
+                android:id="@+id/itemSub"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="6dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
@@ -90,25 +120,37 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textColor="@color/text_muted"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:gravity="center_vertical|end"
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/itemPrice"
-                android:layout_width="match_parent"
+                android:id="@+id/itemPriceUsd"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:includeFontPadding="false"
+                android:singleLine="true"
                 android:textColor="@color/gold_bright"
-                android:textSize="14sp"
+                android:textSize="16.5sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/itemDate"
-                android:layout_width="match_parent"
+                android:id="@+id/itemPriceKrw"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
+                android:singleLine="true"
                 android:textColor="@color/text_secondary"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>
