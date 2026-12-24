@@ -1,82 +1,195 @@
 package com.dsa.test06
 
 object OrderTabs {
-    val channels = listOf("온라인", "오프라인")
+    // 신세계 주문내역 탭은 "온라인몰 / 출국장 / 입국장 / 오프라인 지점" 형태이고
+    // 다른 면세점은 "온라인 / 오프라인" 형태다. 탭 id와 저장할 구분을 분리한다.
+    data class TabSpec(val id: String, val channel: String)
+    val tabSpecs = listOf(
+        TabSpec("온라인몰", "온라인"),
+        TabSpec("출국장", "출국장"),
+        TabSpec("입국장", "입국장"),
+        TabSpec("오프라인 지점", "오프라인"),
+        TabSpec("온라인", "온라인"),
+        TabSpec("오프라인", "오프라인")
+    )
+    val channels = tabSpecs.map { it.id }
+    fun channelOf(tabId: String): String =
+        tabSpecs.firstOrNull { it.id == tabId }?.channel ?: tabId
 
-    /**
-     * 온라인/오프라인 탭을 찾아 누른다.
-     * 신세계처럼 탭 문구가 "오프라인 면세품", "오프라인 주문현황"이거나
-     * 탭이 nav 안에 있거나, 링크 href/onclick에만 offline 표시가 있는
-     * 화면도 잡는다. 마이픽 안내 카드는 탭으로 오인하지 않는다.
-     * 반환 JSON: {found, tabs, text, href, url}
-     */
-    fun clickTabJs(channel: String): String = """(function(){try{
+    private fun tabJsCore(): String = """
 function norm(t){return (t||'').replace(/\s+/g,' ').trim();}
+function compact(t){return norm(t).replace(/\s+/g,'').replace(/\(\d+\)$/,'').replace(/\d+건$/,'');}
 function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=8&&r.height>=8;}
-function chOf(t){
-  var s=t.replace(/\s+/g,'');
-  if(/SSGDF|마이픽|MYPICK/i.test(s))return '';
-  var suf='(주문내역|구매내역|쇼핑내역|주문조회|구매조회|내역조회|주문현황|구매현황|면세품|주문|구매|내역|현황|조회|상품)?(보기)?\(?\d*건?\)?';
-  if(new RegExp('^(온라인|인터넷면세점|온라인몰|온라인점|인터넷점|모바일)'+suf+'$').test(s))return '온라인';
-  if(new RegExp('^(오프라인|시내점|공항점|매장구매|현장구매|오프라인몰|오프라인점|매장)'+suf+'$').test(s))return '오프라인';
-  if(s.length<=20&&/오프라인/.test(s)&&/(주문|구매|면세품|내역|현황)/.test(s))return '오프라인';
-  if(s.length<=20&&/온라인/.test(s)&&/(주문|구매|면세품|내역|현황)/.test(s))return '온라인';
+var ALIAS={
+ '온라인몰':['온라인몰','온라인몰주문내역','온라인몰구매내역','온라인몰주문','온라인몰면세품'],
+ '출국장':['출국장','출국장점','출국장주문내역','출국장구매내역','출국장면세품'],
+ '입국장':['입국장','입국장점','입국장주문내역','입국장구매내역','입국장면세품'],
+ '오프라인 지점':['오프라인지점','오프라인점','오프라인매장','시내점','오프라인지점주문내역','오프라인지점구매내역'],
+ '온라인':['온라인','온라인주문내역','온라인구매내역','온라인쇼핑내역','온라인주문','온라인구매','온라인면세품','인터넷면세점','온라인면세점'],
+ '오프라인':['오프라인','오프라인주문내역','오프라인구매내역','오프라인쇼핑내역','오프라인주문','오프라인구매','오프라인면세품','매장구매','현장구매']
+};
+function specOf(t){
+  var s=compact(t);
+  if(!s||s.length>24||/SSGDF|마이픽|MYPICK/i.test(s))return '';
+  for(var id in ALIAS){if(ALIAS[id].indexOf(s)>=0)return id;}
   return '';
 }
-function attrCh(e){
+function attrSpec(e){
   if(!e.getAttribute)return '';
   var a=((e.getAttribute('data-channel')||'')+' '+(e.getAttribute('data-type')||'')+' '+
     (e.getAttribute('data-tab')||'')+' '+(e.getAttribute('data-value')||'')+' '+
     (e.id||'')+' '+((e.className||'').toString())+' '+(e.getAttribute('onclick')||'')+' '+(e.href||''));
-  if(/off[_-]?line|offline|offLine/i.test(a))return '오프라인';
-  if(/on[_-]?line|online|onLine/i.test(a))return '온라인';
+  if(/departure|outbound/i.test(a))return '출국장';
+  if(/arrival|inbound/i.test(a))return '입국장';
+  if(/off[_-]?line.*(branch|store|shop)|(branch|store|shop).*off[_-]?line/i.test(a))return '오프라인 지점';
+  if(/on[_-]?line.*(mall|shop)|(mall|shop).*on[_-]?line/i.test(a))return '온라인몰';
+  if(/off[_-]?line|offline/i.test(a))return '오프라인';
+  if(/on[_-]?line|online/i.test(a))return '온라인';
   return '';
 }
-var want='""" + channel + """',els=document.querySelectorAll('a,button,li,span,div,label,[role=tab]'),best=null,bs=-1,fd={},bt='';
-for(var i=0;i<els.length;i++){
-  var e=els[i];if(e.closest&&e.closest('footer'))continue;
-  var t=norm(e.innerText||e.textContent||'');if(t.length>30)continue;
-  var c=chOf(t);
-  if(!c&&t.length<=30)c=attrCh(e);
-  if(!c)continue;fd[c]=1;if(c!==want)continue;
-  var sc=0;
-  if(vis(e))sc+=10;
-  var p=e.parentElement;
-  for(var d=0;d<4&&p;d++){var pt=norm(p.innerText||p.textContent||'');if(pt.indexOf('온라인')>=0&&pt.indexOf('오프라인')>=0&&pt.length<200){sc+=18;break;}p=p.parentElement;}
-  if(e.getAttribute&&e.getAttribute('role')==='tab')sc+=8;
-  if(/tab/i.test((e.className||'').toString()))sc+=6;
-  if(e.tagName==='A'||e.tagName==='BUTTON'||e.tagName==='LI')sc+=5;
-  if(t===want)sc+=3;
-  if(e.closest&&e.closest('header,nav'))sc-=4;
-  if(sc>bs){bs=sc;best=e;bt=t;}
+function findTabs(){
+  var found={},els=document.querySelectorAll('a,button,li,span,div,label,p,strong,em,td,th,[role=tab],input[type=radio]');
+  for(var i=0;i<els.length;i++){
+    var e=els[i];if(e.closest&&e.closest('footer'))continue;
+    var t=norm(e.innerText||e.textContent||e.value||'');
+    if(t.length>30)continue;
+    var id=specOf(t);
+    if(!id&&t.length<=30&&t.length>0)id=attrSpec(e);
+    if(!id)continue;
+    var sc=0;
+    if(vis(e))sc+=10;
+    if(t&&compact(t).length<=12)sc+=6;
+    var p=e.parentElement;
+    for(var d=0;d<5&&p;d++){var pt=norm(p.innerText||p.textContent||'');
+      var hits=0;['온라인몰','출국장','입국장','오프라인','온라인'].forEach(function(k){if(pt.indexOf(k)>=0)hits++;});
+      if(hits>=2&&pt.length<300){sc+=18;break;}p=p.parentElement;}
+    if(e.getAttribute&&e.getAttribute('role')==='tab')sc+=8;
+    if(/tab/i.test((e.className||'').toString()))sc+=6;
+    if(e.tagName==='A'||e.tagName==='BUTTON'||e.tagName==='LI'||e.tagName==='LABEL')sc+=5;
+    if(e.closest&&e.closest('header,nav'))sc-=4;
+    // 같은 탭이면 더 작은(구체적인) 요소를 우선한다
+    sc-=Math.min(8,(e.querySelectorAll?e.querySelectorAll('*').length:0));
+    if(!found[id]||sc>found[id].sc)found[id]={e:e,sc:sc,text:t};
+  }
+  // select 드롭다운 탭
+  var sels=document.querySelectorAll('select');
+  for(var j=0;j<sels.length;j++){
+    for(var k=0;k<sels[j].options.length;k++){
+      var oid=specOf(sels[j].options[k].text||'');
+      if(oid&&!found[oid])found[oid]={e:sels[j],sc:7,text:norm(sels[j].options[k].text),opt:sels[j].options[k]};
+    }
+  }
+  return found;
 }
-if(!best)return JSON.stringify({found:false,tabs:Object.keys(fd),text:'',href:'',url:location.href});
+"""
+
+    /** 화면에 실제로 있는 탭만 골라 큐에 넣기 위한 탐지. 반환 JSON: {tabs:[id...], texts:{id:text}} */
+    fun probeTabsJs(): String = "(function(){try{" + tabJsCore() + """
+var f=findTabs(),ids=Object.keys(f),texts={};
+ids.forEach(function(id){texts[id]=f[id].text;});
+return JSON.stringify({tabs:ids,texts:texts,url:location.href});
+}catch(e){return JSON.stringify({tabs:[],texts:{},url:location.href});}})()"""
+
+    /**
+     * 탭을 찾아 누른다. 반환 JSON: {found, tabs, text, href, url}
+     */
+    fun clickTabJs(channel: String): String = "(function(){try{" + tabJsCore() + """
+var want='""" + channel + """',f=findTabs(),hit=f[want];
+if(!hit)return JSON.stringify({found:false,tabs:Object.keys(f),text:'',href:'',url:location.href});
+var best=hit.e;
 try{best.scrollIntoView({block:'center'});}catch(_){}
-var tg=(best.tagName==='A'||best.tagName==='BUTTON')?best:(best.closest&&best.closest('a,button,[role=tab]'))||best;
+if(hit.opt){
+  best.value=hit.opt.value;
+  try{best.dispatchEvent(new Event('input',{bubbles:true}));}catch(_){}
+  try{best.dispatchEvent(new Event('change',{bubbles:true}));}catch(_){}
+  return JSON.stringify({found:true,tabs:Object.keys(f),text:hit.text,href:'',url:location.href});
+}
+var tg=(best.tagName==='A'||best.tagName==='BUTTON'||best.tagName==='LABEL'||best.tagName==='INPUT')?best:
+  (best.closest&&best.closest('a,button,label,[role=tab]'))||best;
 var href=(tg.href||best.href||'');
 try{tg.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,view:window}));}catch(_){}
 try{tg.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,view:window}));}catch(_){}
 try{tg.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}catch(_){}
 try{tg.click();}catch(_){}
 if(tg!==best){try{best.click();}catch(_){}}
-return JSON.stringify({found:true,tabs:Object.keys(fd),text:bt,href:href,url:location.href});
+return JSON.stringify({found:true,tabs:Object.keys(f),text:hit.text,href:href,url:location.href});
 }catch(e){return JSON.stringify({found:false,tabs:[],text:'',href:'',url:location.href});}})()"""
 
+    /**
+     * 조회 기간을 전체(없으면 가장 긴 기간)로 넓힌다.
+     * 신세계 기본값 3개월이면 그보다 오래된 오프라인 구매가 안 보인다.
+     * select/라디오/칩/날짜 입력칸을 모두 처리하고 조회 버튼까지 누른다.
+     * 반환 JSON: {clicked: 설명}
+     */
     fun expandPeriodJs(): String = """(function(){try{
 function norm(t){return (t||'').replace(/\s+/g,' ').trim();}
 function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=10&&r.height>=10;}
-var ws=['1년','6개월','3개월'],els=document.querySelectorAll('a,button,label,li,[role=tab]'),pk='';
-for(var w=0;w<ws.length&&!pk;w++){for(var i=0;i<els.length;i++){
-  var e=els[i];if(e.closest&&e.closest('header,nav,footer'))continue;if(!vis(e))continue;
+var done=[];
+function fire(e){try{e.dispatchEvent(new Event('input',{bubbles:true}));}catch(_){}
+  try{e.dispatchEvent(new Event('change',{bubbles:true}));}catch(_){}}
+function periodRank(t){
+  t=norm(t).replace(/\s+/g,'');
+  if(/^(전체|전체기간|모든기간|전기간)$/.test(t))return 100;
+  var m=t.match(/(\d+)\s*년/);if(m)return parseInt(m[1])*12;
+  m=t.match(/(\d+)\s*개월/);if(m)return parseInt(m[1]);
+  return -1;
+}
+// 1) 기간 select: 개월/년 옵션이 있는 select에서 가장 긴 기간 선택
+var sels=document.querySelectorAll('select');
+for(var i=0;i<sels.length;i++){
+  var best=null,br=-1,hasPeriod=false;
+  for(var k=0;k<sels[i].options.length;k++){
+    var ot=norm(sels[i].options[k].text||''),r=periodRank(ot);
+    if(/개월|년|전체/.test(ot)&&r>=0)hasPeriod=true;
+    if(r>br){br=r;best=sels[i].options[k];}
+  }
+  if(hasPeriod&&best&&br>=12&&sels[i].value!==best.value){
+    sels[i].value=best.value;fire(sels[i]);done.push('select:'+norm(best.text));
+  }
+}
+// 2) 날짜 입력칸: 시작일을 오래전으로, 종료일을 오늘로
+var today=new Date(),iso=function(d){return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);};
+var inputs=document.querySelectorAll('input');
+for(var j=0;j<inputs.length;j++){
+  var inp=inputs[j],key=((inp.id||'')+' '+(inp.name||'')+' '+(inp.placeholder||'')+' '+(inp.getAttribute('aria-label')||'')).toLowerCase();
+  var isDate=inp.type==='date'||/date|날짜|기간|시작|종료|from|to|start|end|bgn|begin/.test(key);
+  if(!isDate||inp.type==='hidden')continue;
+  var isStart=/start|from|bgn|begin|시작|부터/.test(key);
+  var isEnd=/end|to|종료|까지/.test(key)&&!isStart;
+  if(!isStart&&!isEnd)continue;
+  var val=isStart?'2020-01-01':iso(today);
+  if(inp.type!=='date'&&/\d{4}\.\d{2}\.\d{2}/.test(inp.value||''))val=val.replace(/-/g,'.');
+  if(inp.value!==val){inp.value=val;fire(inp);done.push((isStart?'시작일':'종료일')+val);}
+}
+// 3) 기간 칩/라디오: 전체 > 5년 > 2년 > 1년 > 6개월 순, 기간 문맥 안에서만
+var cand=[];
+var els=document.querySelectorAll('a,button,label,li,span,div,[role=tab],input[type=radio]');
+for(var n=0;n<els.length;n++){
+  var e=els[n];if(e.closest&&e.closest('header,nav,footer'))continue;if(!vis(e))continue;
   var t=norm(e.innerText||e.textContent||'');
-  if(t===ws[w]||t==='최근 '+ws[w]||t===ws[w]+' 이내'){e.click();pk=t;break;}
-}}
-if(pk){setTimeout(function(){
+  if(t.length>12)continue;
+  var r=periodRank(t.replace(/^최근\s*/,'').replace(/\s*이내$/,''));
+  if(r<6)continue;
+  // 상태 전체 같은 다른 필터의 '전체'를 누르지 않게 기간 문맥 확인
+  var ctx='',p=e.parentElement;
+  for(var d=0;d<4&&p;d++){ctx+=norm(p.innerText||p.textContent||'')+' ';p=p.parentElement;}
+  if(!/기간|개월|년|조회/.test(ctx))continue;
+  if(r>=100&&!/개월|년|기간/.test(ctx))continue;
+  cand.push({e:e,t:t,r:r});
+}
+cand.sort(function(a,b){return b.r-a.r;});
+if(cand.length){
+  var top=cand[0];
+  var already=top.e.classList&&/active|on|selected|current/i.test(top.e.className.toString());
+  if(!already){top.e.click();done.push('기간:'+top.t);}
+}
+// 4) 조회/검색 버튼
+if(done.length){setTimeout(function(){
   var bs=document.querySelectorAll('button,a,input[type=button],input[type=submit]');
-  for(var j=0;j<bs.length;j++){var b=bs[j];if(b.closest&&b.closest('header,nav,footer'))continue;if(!vis(b))continue;
-  var bt=norm(b.innerText||b.value||'');if(bt==='조회'||bt==='검색'||bt==='조회하기'){b.click();break;}}
+  for(var m=0;m<bs.length;m++){var b=bs[m];if(b.closest&&b.closest('header,nav,footer'))continue;if(!vis(b))continue;
+  var bt=norm(b.innerText||b.value||'');if(bt==='조회'||bt==='검색'||bt==='조회하기'||bt==='검색하기'){b.click();break;}}
 },700);}
-return JSON.stringify({clicked:pk});
+return JSON.stringify({clicked:done.join(',')});
 }catch(e){return JSON.stringify({clicked:''});}})()"""
 
     /**
@@ -144,7 +257,13 @@ return JSON.stringify({url:location.href,title:document.title||'',cardCount:card
                     (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo)
             }
             if (idx < 0) collected.add(it)
-            else if (collected[idx].channel != "오프라인" && it.channel == "오프라인") collected[idx] = it
+            else {
+                // 같은 주문이 여러 탭에 나오면 더 구체적인 구분을 남긴다
+                fun rank(c: String) = when (c) {
+                    "오프라인" -> 4; "출국장", "입국장" -> 3; "온라인" -> 2; else -> 1
+                }
+                if (rank(it.channel) > rank(collected[idx].channel)) collected[idx] = it
+            }
         }
     }
 }

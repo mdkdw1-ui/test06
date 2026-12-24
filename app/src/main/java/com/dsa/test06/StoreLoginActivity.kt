@@ -53,8 +53,8 @@ class StoreLoginActivity : AppCompatActivity() {
     private var pendingManualExtract = false
 
     private fun tabCountText(): String =
-        if (!tabsFound) "" else "온라인 " + (tabCounts["온라인"] ?: 0) +
-            "건 · 오프라인 " + (tabCounts["오프라인"] ?: 0) + "건"
+        if (!tabsFound) "" else OrderTabs.channels.filter { tabCounts.containsKey(it) }
+            .joinToString(" · ") { it + " " + (tabCounts[it] ?: 0) + "건" }
 
     // 주문내역으로 가는 링크 후보 (앞쪽일수록 우선)
     private val orderLinkTexts = listOf(
@@ -287,16 +287,38 @@ class StoreLoginActivity : AppCompatActivity() {
         collectAuto = auto
         collectedItems.clear()
         tabQueue.clear()
-        tabQueue.addAll(OrderTabs.channels)
         tabsFound = false
         tabCounts.clear()
         diag.clear()
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
-        // 조회 기간 확장은 탭 수집 전에 한 번만 한다.
-        // 탭을 읽을 때마다 조회하면 화면이 기본 온라인 탭으로 되돌아갈 수 있다.
-        webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
-        handler.postDelayed({ if (!isFinishing) nextTab() }, 3000)
+        // 기간을 전체로 넓힌 뒤 화면에 실제로 있는 탭만 골라 읽는다
+        webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+            val pobj = try {
+                val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                JSONObject(s)
+            } catch (e: Exception) { JSONObject() }
+            val clicked = pobj.optString("clicked")
+            if (clicked.isNotBlank()) diag.add("기간확장(" + clicked + ")")
+        }
+        handler.postDelayed({
+            if (isFinishing) return@postDelayed
+            webView.evaluateJavascript(OrderTabs.probeTabsJs()) { raw ->
+                if (isFinishing) return@evaluateJavascript
+                val obj = try {
+                    val s = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                    JSONObject(s)
+                } catch (e: Exception) { JSONObject() }
+                val found = mutableSetOf<String>()
+                obj.optJSONArray("tabs")?.let { arr ->
+                    for (i in 0 until arr.length()) found.add(arr.optString(i))
+                }
+                tabQueue.addAll(OrderTabs.channels.filter { it in found })
+                tabsFound = tabQueue.isNotEmpty()
+                diag.add("탭탐지 " + if (found.isEmpty()) "없음" else found.joinToString(","))
+                nextTab()
+            }
+        }, 3500)
     }
 
     private fun nextTab() {
@@ -316,6 +338,7 @@ class StoreLoginActivity : AppCompatActivity() {
         clickCurrentTab()
     }
 
+    private var clickStage = 0
     private fun clickCurrentTab() {
         if (isFinishing) { collecting = false; extracting = false; return }
         setGuide(currentTab + " 주문내역을 확인하는 중...")
@@ -327,19 +350,35 @@ class StoreLoginActivity : AppCompatActivity() {
             } catch (e: Exception) { JSONObject() }
             val found = obj.optBoolean("found")
             val href = obj.optString("href")
-            diag.add(currentTab + "탭 " + if (found) "찾음(" + obj.optString("text") + ")" else "못찾음")
+            if (clickStage == 0) diag.add(currentTab + "탭 " + if (found) "찾음(" + obj.optString("text") + ")" else "못찾음")
             if (found) {
                 tabsFound = true
                 val cur = webView.url ?: ""
-                if (href.startsWith("http") && href != cur &&
-                    (href.contains("order", true) || href.contains("mypage", true))) {
-                    diag.add(currentTab + " 링크 직접 이동")
-                    webView.loadUrl(href)
-                    handler.postDelayed({ if (!isFinishing) scrollStep(collectAuto, 0) }, 3800)
-                } else {
-                    // 탭 전환/AJAX 목록이 그려질 시간을 충분히 준다
-                    handler.postDelayed({ if (!isFinishing) scrollStep(collectAuto, 0) }, 2800)
-                }
+                val direct = href.startsWith("http") && href != cur &&
+                    (href.contains("order", true) || href.contains("mypage", true))
+                if (direct && clickStage == 0) diag.add(currentTab + " 링크 직접 이동")
+                if (direct) webView.loadUrl(href)
+                handler.postDelayed({
+                    if (isFinishing) return@postDelayed
+                    if (clickStage == 0) {
+                        clickStage = 1
+                        webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+                            val pobj = try {
+                                val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                                JSONObject(s)
+                            } catch (e: Exception) { JSONObject() }
+                            val clicked = pobj.optString("clicked")
+                            if (clicked.isNotBlank()) diag.add(currentTab + " 기간확장(" + clicked + ")")
+                        }
+                        handler.postDelayed({ if (!isFinishing) clickCurrentTab() }, 2800)
+                    } else {
+                        clickStage = 0
+                        scrollStep(collectAuto, 0)
+                    }
+                }, if (direct) 3500 else 2200)
+            } else if (clickStage == 1) {
+                clickStage = 0
+                handler.postDelayed({ if (!isFinishing) scrollStep(collectAuto, 0) }, 800)
             } else if (tabRetry < 1) {
                 tabRetry++
                 handler.postDelayed({ clickCurrentTab() }, 1800)
@@ -450,9 +489,12 @@ class StoreLoginActivity : AppCompatActivity() {
             // 탭을 눌러 읽은 경우 구분은 탭 기준, 탭이 없으면 기존 판정
             val items = if (currentTab.isNotBlank()) {
                 ImportParser.parse(sb.toString(), storeName,
-                    channelHint = currentTab, forceChannel = true)
+                    channelHint = OrderTabs.channelOf(currentTab), forceChannel = true)
             } else {
                 ImportParser.parse(sb.toString(), storeName, channelHint = "온라인")
+            }
+            if (currentTab == "출국장" || currentTab == "입국장") {
+                items.forEach { if (it.location.isBlank()) it.location = currentTab }
             }
             if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
             diag.add((if (currentTab.isBlank()) "단일화면" else currentTab) +

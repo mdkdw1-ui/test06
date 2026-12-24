@@ -227,8 +227,8 @@ object AutoSync {
         val diag = mutableListOf<String>()
         var tabRetry = 0
         fun tabCountText(): String =
-            if (!tabsFound) "" else "온라인 " + (tabCounts["온라인"] ?: 0) +
-                "건 · 오프라인 " + (tabCounts["오프라인"] ?: 0) + "건"
+            if (!tabsFound) "" else OrderTabs.channels.filter { tabCounts.containsKey(it) }
+                .joinToString(" · ") { it + " " + (tabCounts[it] ?: 0) + "건" }
         lateinit var web: WebView
 
         fun finish(result: String, a: Int = 0, u: Int = 0, note: String = "") {
@@ -243,11 +243,11 @@ object AutoSync {
             done(result, a, u, note)
         }
 
-        // 면세점당 최대 55초
+        // 면세점당 최대 120초 (탭 4개 x 기간 확장 포함)
         handler.postDelayed({
             val shortUrl = lastSeenUrl.take(70)
             finish(if (loginSeen > 0) "expired" else "timeout", note = "중단 URL: $shortUrl")
-        }, 55000)
+        }, 120000)
 
         fun finishCollect() {
             val diagText = diag.joinToString(" / ")
@@ -305,6 +305,9 @@ object AutoSync {
             clickCurrentTab()
         }
 
+        // stage 0: 탭 클릭 -> 기간 전체 확장+조회 -> stage 1: 탭 다시 클릭 후 읽기
+        // (기간 조회가 기본 탭으로 되돌리거나 탭 전환이 기간을 3개월로 되돌리는 화면 대응)
+        var clickStage = 0
         clickCurrentTab = clickTab@{
             if (finished) return@clickTab
             web.evaluateJavascript(OrderTabs.clickTabJs(currentTab)) { raw ->
@@ -316,19 +319,35 @@ object AutoSync {
                 val found = obj.optBoolean("found")
                 val tabText = obj.optString("text")
                 val href = obj.optString("href")
-                diag.add(currentTab + "탭 " + if (found) "찾음(" + tabText + ")" else "못찾음")
+                if (clickStage == 0) diag.add(currentTab + "탭 " + if (found) "찾음(" + tabText + ")" else "못찾음")
                 if (found) {
                     tabsFound = true
-                    // 탭 링크가 실제 주소면 그 주소로 직접 이동한다 (오프라인 목록 직접 이동)
                     val cur = web.url ?: ""
-                    if (href.startsWith("http") && href != cur &&
-                        (href.contains("order", true) || href.contains("mypage", true))) {
-                        diag.add(currentTab + " 링크 직접 이동")
-                        web.loadUrl(href)
-                        handler.postDelayed({ if (!finished) readCurrentTab() }, 3800)
-                    } else {
-                        handler.postDelayed({ if (!finished) readCurrentTab() }, 2800)
-                    }
+                    val direct = href.startsWith("http") && href != cur &&
+                        (href.contains("order", true) || href.contains("mypage", true))
+                    if (direct && clickStage == 0) diag.add(currentTab + " 링크 직접 이동")
+                    if (direct) web.loadUrl(href)
+                    handler.postDelayed({
+                        if (finished) return@postDelayed
+                        if (clickStage == 0) {
+                            clickStage = 1
+                            web.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+                                val pobj = try {
+                                    val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                                    JSONObject(s)
+                                } catch (e: Exception) { JSONObject() }
+                                val clicked = pobj.optString("clicked")
+                                if (clicked.isNotBlank()) diag.add(currentTab + " 기간확장(" + clicked + ")")
+                            }
+                            handler.postDelayed({ if (!finished) clickCurrentTab() }, 2800)
+                        } else {
+                            clickStage = 0
+                            readCurrentTab()
+                        }
+                    }, if (direct) 3500 else 2200)
+                } else if (clickStage == 1) {
+                    clickStage = 0
+                    handler.postDelayed({ if (!finished) readCurrentTab() }, 800)
                 } else if (tabRetry < 1) {
                     tabRetry++
                     handler.postDelayed({ clickCurrentTab() }, 1800)
@@ -344,14 +363,37 @@ object AutoSync {
             extracting = true
             collectedItems.clear()
             tabQueue.clear()
-            tabQueue.addAll(OrderTabs.channels)
             tabsFound = false
             tabCounts.clear()
             diag.clear()
-            // 조회 기간 확장은 탭 수집 전에 한 번만 한다.
-            // 탭마다 조회하면 화면이 기본 온라인 탭으로 되돌아갈 수 있다.
-            web.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
-            handler.postDelayed({ if (!finished) nextTabFn() }, 3000)
+            // 기간을 전체로 넓힌 뒤 화면에 실제로 있는 탭만 골라 읽는다
+            // (신세계: 온라인몰/출국장/입국장/오프라인 지점, 기본 기간 3개월)
+            web.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+                val pobj = try {
+                    val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                    JSONObject(s)
+                } catch (e: Exception) { JSONObject() }
+                val clicked = pobj.optString("clicked")
+                if (clicked.isNotBlank()) diag.add("기간확장(" + clicked + ")")
+            }
+            handler.postDelayed({
+                if (finished) return@postDelayed
+                web.evaluateJavascript(OrderTabs.probeTabsJs()) { raw ->
+                    if (finished) return@evaluateJavascript
+                    val obj = try {
+                        val s = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
+                        JSONObject(s)
+                    } catch (e: Exception) { JSONObject() }
+                    val found = mutableSetOf<String>()
+                    obj.optJSONArray("tabs")?.let { arr ->
+                        for (i in 0 until arr.length()) found.add(arr.optString(i))
+                    }
+                    tabQueue.addAll(OrderTabs.channels.filter { it in found })
+                    tabsFound = tabQueue.isNotEmpty()
+                    diag.add("탭탐지 " + if (found.isEmpty()) "없음" else found.joinToString(","))
+                    nextTabFn()
+                }
+            }, 3500)
         }
 
         fun probe() {
@@ -526,8 +568,11 @@ object AutoSync {
             }
             sb.append("===FULL===\n").append(json.optString("text"))
             val items = if (tab.isNotBlank()) ImportParser.parse(
-                sb.toString(), store, channelHint = tab, forceChannel = true
+                sb.toString(), store, channelHint = OrderTabs.channelOf(tab), forceChannel = true
             ) else ImportParser.parse(sb.toString(), store, channelHint = "온라인")
+            if (tab == "출국장" || tab == "입국장") {
+                items.forEach { if (it.location.isBlank()) it.location = tab }
+            }
             val pageUrl = json.optString("url").substringAfter("://").take(60)
             val pageDiag = (if (tab.isBlank()) "단일화면" else tab) +
                 " 카드" + json.optInt("cardCount") + "·파싱" + items.size +

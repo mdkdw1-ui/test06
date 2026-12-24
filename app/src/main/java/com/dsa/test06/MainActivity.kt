@@ -447,9 +447,13 @@ class MainActivity : AppCompatActivity() {
         }
         val onlineCount = visible.count { it.channel == "온라인" }
         val offlineCount = visible.count { it.channel == "오프라인" }
+        val depCount = visible.count { it.channel == "출국장" }
+        val arrCount = visible.count { it.channel == "입국장" }
         findViewById<TextView>(R.id.allTotal).text =
             "전체 합계 USD " + NumberFormat.getNumberInstance(Locale.US).format(allUsd) +
             "  (" + perPerson + ") · 온라인 " + onlineCount + "건 · 오프라인 " + offlineCount + "건" +
+            (if (depCount > 0) " · 출국장 " + depCount + "건" else "") +
+            (if (arrCount > 0) " · 입국장 " + arrCount + "건" else "") +
             if (!showReceived && hiddenCount > 0) " · 수령완료 " + hiddenCount + "건 숨김" else ""
         findViewById<TextView>(R.id.totalUsd).text =
             "USD " + NumberFormat.getNumberInstance(Locale.US).format(totalUsd)
@@ -510,7 +514,7 @@ class MainActivity : AppCompatActivity() {
         val editStatus = view.findViewById<EditText>(R.id.editStatus)
         val editDepartureTime = view.findViewById<EditText>(R.id.editDepartureTime)
         val editImageUrl = view.findViewById<EditText>(R.id.editImageUrl)
-        val channelOptions = listOf("구분 미정", "온라인", "오프라인")
+        val channelOptions = listOf("구분 미정", "온라인", "오프라인", "출국장", "입국장")
         editChannel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, channelOptions)
 
         if (existing != null) {

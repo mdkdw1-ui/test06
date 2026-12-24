@@ -81,6 +81,7 @@ object ImportParser {
     fun detectChannel(text: String, hint: String = ""): String {
         val offline = listOf("오프라인", "매장구매", "매장 구매", "시내점", "공항점", "현장구매", "현장 구매", "오프라인주문")
         val online = listOf("온라인", "인터넷면세점", "온라인주문", "모바일주문", "웹주문", "온라인몰")
+        if (hint == "출국장" || hint == "입국장") return hint
         if (offline.any { text.contains(it) }) return "오프라인"
         if (online.any { text.contains(it) }) return "온라인"
         return hint
@@ -319,6 +320,7 @@ object ImportParser {
      */
     private fun blockChannel(body: String, ctx: Context): String {
         if (!ctx.forceChannel) return detectChannel(body, ctx.channel)
+        if (ctx.channel == "출국장" || ctx.channel == "입국장") return ctx.channel
         if (ctx.channel == "온라인" && body.contains("오프라인")) return "오프라인"
         if (ctx.channel == "오프라인" && body.contains("온라인") &&
             !body.contains("오프라인")) return "온라인"
@@ -456,7 +458,8 @@ object ImportParser {
         if (labelWords.any { t == it || t.startsWith(it + ":") || t.startsWith(it + " ") }) return true
         if (t.all { it.isDigit() || it in ".,-:/() " }) return true
         if (Regex("^수량\\s*\\d+$").matches(t)) return true
-        if (t == "온라인" || t == "오프라인" || t == "온라인주문" || t == "오프라인주문") return true
+        if (t in listOf("온라인", "오프라인", "온라인주문", "오프라인주문", "온라인몰",
+                "출국장", "입국장", "오프라인 지점", "오프라인지점")) return true
         // 글자가 거의 없으면 상품명이 아니다
         if (t.count { it.isLetter() } < 2) return true
         return false
