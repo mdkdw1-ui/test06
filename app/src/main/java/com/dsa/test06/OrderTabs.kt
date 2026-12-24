@@ -21,16 +21,16 @@ function norm(t){return (t||'').replace(/\s+/g,' ').trim();}
 function compact(t){return norm(t).replace(/\s+/g,'').replace(/\(\d+\)$/,'').replace(/\d+건$/,'');}
 function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=8&&r.height>=8;}
 var ALIAS={
- '온라인몰':['온라인몰','온라인몰주문내역','온라인몰구매내역','온라인몰주문','온라인몰면세품'],
- '출국장':['출국장','출국장점','출국장주문내역','출국장구매내역','출국장면세품'],
- '입국장':['입국장','입국장점','입국장주문내역','입국장구매내역','입국장면세품'],
- '오프라인 지점':['오프라인지점','오프라인점','오프라인매장','시내점','오프라인지점주문내역','오프라인지점구매내역'],
- '온라인':['온라인','온라인주문내역','온라인구매내역','온라인쇼핑내역','온라인주문','온라인구매','온라인면세품','인터넷면세점','온라인면세점'],
- '오프라인':['오프라인','오프라인주문내역','오프라인구매내역','오프라인쇼핑내역','오프라인주문','오프라인구매','오프라인면세품','매장구매','현장구매']
+ '온라인몰':['온라인몰','온라인몰주문내역','온라인몰구매내역','온라인몰주문','온라인몰면세품','인터넷면세점','인터넷주문'],
+ '출국장':['출국장','출국장점','출국장주문내역','출국장구매내역','출국장면세품','공항인도장','출국장인도'],
+ '입국장':['입국장','입국장점','입국장주문내역','입국장구매내역','입국장면세품','입국장인도'],
+ '오프라인 지점':['오프라인지점','오프라인점','오프라인매장','시내점','오프라인지점주문내역','오프라인지점구매내역','매장주문내역','지점주문내역'],
+ '온라인':['온라인','온라인주문내역','온라인구매내역','온라인쇼핑내역','온라인주문','온라인구매','온라인면세품','온라인면세점'],
+ '오프라인':['오프라인','오프라인주문내역','오프라인구매내역','오프라인쇼핑내역','오프라인주문','오프라인구매','오프라인면세품','매장구매','현장구매','지점구매']
 };
 function specOf(t){
   var s=compact(t);
-  if(!s||s.length>24||/SSGDF|마이픽|MYPICK/i.test(s))return '';
+  if(!s||s.length>26||/SSGDF|마이픽|MYPICK/i.test(s))return '';
   for(var id in ALIAS){if(ALIAS[id].indexOf(s)>=0)return id;}
   return '';
 }
@@ -63,7 +63,7 @@ function findTabs(){
     for(var d=0;d<5&&p;d++){var pt=norm(p.innerText||p.textContent||'');
       var hits=0;['온라인몰','출국장','입국장','오프라인','온라인'].forEach(function(k){if(pt.indexOf(k)>=0)hits++;});
       if(hits>=2&&pt.length<300){sc+=18;break;}p=p.parentElement;}
-    if(e.getAttribute&&e.getAttribute('role')==='tab')sc+=8;
+    if(e.getAttribute&&(e.getAttribute('role')==='tab'||e.getAttribute('aria-selected')==='true'))sc+=8;
     if(/tab/i.test((e.className||'').toString()))sc+=6;
     if(e.tagName==='A'||e.tagName==='BUTTON'||e.tagName==='LI'||e.tagName==='LABEL')sc+=5;
     if(e.closest&&e.closest('header,nav'))sc-=4;
@@ -116,7 +116,7 @@ return JSON.stringify({found:true,tabs:Object.keys(f),text:hit.text,href:href,ur
 }catch(e){return JSON.stringify({found:false,tabs:[],text:'',href:'',url:location.href});}})()"""
 
     /**
-     * 조회 기간을 전체(없으면 가장 긴 기간)로 넓힌다.
+     * 조회 기간을 전체(없으면 화면에서 가장 긴 기간)로 넓힌다.
      * 신세계 기본값 3개월이면 그보다 오래된 오프라인 구매가 안 보인다.
      * select/라디오/칩/날짜 입력칸을 모두 처리하고 조회 버튼까지 누른다.
      * 반환 JSON: {clicked: 설명}
@@ -126,24 +126,26 @@ function norm(t){return (t||'').replace(/\s+/g,' ').trim();}
 function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=10&&r.height>=10;}
 var done=[];
 function fire(e){try{e.dispatchEvent(new Event('input',{bubbles:true}));}catch(_){}
-  try{e.dispatchEvent(new Event('change',{bubbles:true}));}catch(_){}}
+  try{e.dispatchEvent(new Event('change',{bubbles:true}));}catch(_){}
+  try{e.dispatchEvent(new Event('blur',{bubbles:true}));}catch(_){}}
 function periodRank(t){
   t=norm(t).replace(/\s+/g,'');
-  if(/^(전체|전체기간|모든기간|전기간)$/.test(t))return 100;
+  if(/^(전체|전체기간|모든기간|전기간|최대)$/.test(t))return 100;
   var m=t.match(/(\d+)\s*년/);if(m)return parseInt(m[1])*12;
   m=t.match(/(\d+)\s*개월/);if(m)return parseInt(m[1]);
   return -1;
 }
-// 1) 기간 select: 개월/년 옵션이 있는 select에서 가장 긴 기간 선택
+// 1) 기간 select: 현재 선택보다 긴 옵션이 있으면 가장 긴 쪽(전체 포함)으로
 var sels=document.querySelectorAll('select');
 for(var i=0;i<sels.length;i++){
-  var best=null,br=-1,hasPeriod=false;
+  var best=null,br=-1,hasPeriod=false,curRank=-1;
   for(var k=0;k<sels[i].options.length;k++){
     var ot=norm(sels[i].options[k].text||''),r=periodRank(ot);
-    if(/개월|년|전체/.test(ot)&&r>=0)hasPeriod=true;
+    if(/개월|년|전체|최대/.test(ot)&&r>=0)hasPeriod=true;
     if(r>br){br=r;best=sels[i].options[k];}
+    if(sels[i].options[k].value===sels[i].value||sels[i].options[k].selected)curRank=Math.max(curRank,r);
   }
-  if(hasPeriod&&best&&br>=12&&sels[i].value!==best.value){
+  if(hasPeriod&&best&&br>0&&br>curRank&&sels[i].value!==best.value){
     sels[i].value=best.value;fire(sels[i]);done.push('select:'+norm(best.text));
   }
 }
@@ -161,16 +163,16 @@ for(var j=0;j<inputs.length;j++){
   if(inp.type!=='date'&&/\d{4}\.\d{2}\.\d{2}/.test(inp.value||''))val=val.replace(/-/g,'.');
   if(inp.value!==val){inp.value=val;fire(inp);done.push((isStart?'시작일':'종료일')+val);}
 }
-// 3) 기간 칩/라디오: 전체 > 5년 > 2년 > 1년 > 6개월 순, 기간 문맥 안에서만
+// 3) 기간 칩/라디오: 전체 > 5년 > 2년 > 1년 > 6개월 > 3개월 순, 기간 문맥 안에서만
 var cand=[];
 var els=document.querySelectorAll('a,button,label,li,span,div,[role=tab],input[type=radio]');
 for(var n=0;n<els.length;n++){
   var e=els[n];if(e.closest&&e.closest('header,nav,footer'))continue;if(!vis(e))continue;
   var t=norm(e.innerText||e.textContent||'');
-  if(t.length>12)continue;
+  if(t.length>14)continue;
   var r=periodRank(t.replace(/^최근\s*/,'').replace(/\s*이내$/,''));
-  if(r<6)continue;
-  // 상태 전체 같은 다른 필터의 '전체'를 누르지 않게 기간 문맥 확인
+  if(r<=0)continue;
+  // 상태 '전체' 같은 다른 필터의 '전체'를 누르지 않게 기간 문맥 확인
   var ctx='',p=e.parentElement;
   for(var d=0;d<4&&p;d++){ctx+=norm(p.innerText||p.textContent||'')+' ';p=p.parentElement;}
   if(!/기간|개월|년|조회/.test(ctx))continue;
@@ -180,14 +182,18 @@ for(var n=0;n<els.length;n++){
 cand.sort(function(a,b){return b.r-a.r;});
 if(cand.length){
   var top=cand[0];
-  var already=top.e.classList&&/active|on|selected|current/i.test(top.e.className.toString());
+  var cls=(top.e.className&&top.e.className.toString())||'';
+  var already=/active|on|selected|current/i.test(cls)||
+    (top.e.getAttribute&&(top.e.getAttribute('aria-selected')==='true'||top.e.getAttribute('aria-checked')==='true'));
+  var inp=top.e.querySelector&&top.e.querySelector('input[type=radio]');
+  if(inp&&inp.checked)already=true;
   if(!already){top.e.click();done.push('기간:'+top.t);}
 }
 // 4) 조회/검색 버튼
 if(done.length){setTimeout(function(){
   var bs=document.querySelectorAll('button,a,input[type=button],input[type=submit]');
   for(var m=0;m<bs.length;m++){var b=bs[m];if(b.closest&&b.closest('header,nav,footer'))continue;if(!vis(b))continue;
-  var bt=norm(b.innerText||b.value||'');if(bt==='조회'||bt==='검색'||bt==='조회하기'||bt==='검색하기'){b.click();break;}}
+  var bt=norm(b.innerText||b.value||'');if(bt==='조회'||bt==='검색'||bt==='조회하기'||bt==='검색하기'||bt==='주문조회'){b.click();break;}}
 },700);}
 return JSON.stringify({clicked:done.join(',')});
 }catch(e){return JSON.stringify({clicked:''});}})()"""
@@ -210,37 +216,39 @@ function junk(t){
 }
 function chr(e){return e&&e.closest&&!!e.closest('header,footer,[class*="gnb"],[class*="footer"],[class*="banner"],[class*="quick"]');}
 var pr=/(?:US\$|USD|\$)\s*[0-9]|[0-9][0-9,.]*\s*USD|[0-9,]{3,}\s*원/i;
-var mr=/주문번호|주문일|출국일|인도장|수령일|수령장소|교환권|항공편|편명|면세품/;
+var mr=/주문번호|주문일|출국일|인도장|수령일|수령장소|교환권|항공편|편명|면세품|인도일|출국정보/;
+var stRe=/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료|주문\s*취소|구매\s*취소|인도\s*준비|교환권|주문\s*완료|결제\s*완료|상품\s*준비|인도장\s*도착|운송\s*중|배송\s*중|수령\s*대기|수령\s*예정|미인도|미수령/;
+var allStatusRe=/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료|주문\s*취소|주문\s*완료|결제\s*완료|상품\s*준비/g;
 var cards=[],seen={},all=document.querySelectorAll('li,article,tr,div,section');
-for(var i=0;i<all.length&&cards.length<250;i++){
+for(var i=0;i<all.length&&cards.length<300;i++){
   var e=all[i];if(chr(e))continue;var t=cl(etext(e));
-  if(t.length<12||t.length>2000||junk(t))continue;
+  if(t.length<12||t.length>3000||junk(t))continue;
   var hasPrice=pr.test(t),hasMeta=mr.test(t);
   if(!hasPrice&&!hasMeta)continue;
   var img=null,ims=e.querySelectorAll('img');
-  for(var k=0;k<ims.length;k++){var sr=ims[k].currentSrc||ims[k].getAttribute('src')||ims[k].getAttribute('data-src')||ims[k].getAttribute('data-original')||'';
+  for(var k=0;k<ims.length;k++){var sr=ims[k].currentSrc||ims[k].getAttribute('src')||ims[k].getAttribute('data-src')||ims[k].getAttribute('data-original')||ims[k].getAttribute('data-lazy-src')||'';
     if(sr&&!/icon|logo|badge|btn|arrow|blank|spacer/i.test(sr)&&(ims[k].naturalWidth||2)!==1){img=ims[k];break;}}
   var alt=img?cl(img.alt||img.title||''):'';
-  var isrc=img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||''):'';
-  var ne=e.querySelector('[class*="prd_name"],[class*="prdName"],[class*="goods_name"],[class*="goodsName"],[class*="item_name"],[class*="prd_tit"],a[title]');
+  var isrc=img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||img.getAttribute('data-lazy-src')||''):'';
+  var ne=e.querySelector('[class*="prd_name"],[class*="prdName"],[class*="goods_name"],[class*="goodsName"],[class*="item_name"],[class*="prd_tit"],[class*="prd_nm"],[class*="goods_tit"],[class*="item_tit"],[class*="product_name"],a[title]');
   var nm=(ne?cl(ne.getAttribute('title')||ne.innerText||ne.textContent||''):'')||alt;
   var rt=etext(e),ls=rt.split('\n').map(cl).filter(Boolean);
   if(ls.length<2)ls=t.split(/\s{2,}|(?=주문번호)|(?=출국일)|(?=\$)/).map(cl).filter(Boolean);
   if(!img&&!nm&&ls.length<3)continue;
   if(!hasPrice&&!img&&!nm)continue;
-  if(!hasPrice&&ls.length<3)continue;
+  if(!hasPrice&&ls.length<3&&!hasMeta)continue;
   if((rt.replace(pr,'').match(/[가-힣a-zA-Z]/g)||[]).length<5)continue;
-  var key=t.slice(0,180);if(seen[key])continue;seen[key]=1;
+  var key=t.length+'|'+t.slice(0,140)+'|'+t.slice(-60);if(seen[key])continue;seen[key]=1;
   var meta='',p=e.parentElement;
-  for(var d=0;d<4&&p;d++){var pt=etext(p);if(pt.length>2800)break;
+  for(var d=0;d<4&&p;d++){var pt=etext(p);if(pt.length>3200)break;
     if(mr.test(pt)){var ml=pt.split('\n').map(cl).filter(function(x){
       // 상태 필터 줄(전체·주문완료·수령완료…)은 이 주문의 상태가 아니다
-      var sw=(x.replace(/\s+/g,'').match(/수령완료|인도완료|교환완료|취소완료|주문취소|주문완료|결제완료|상품준비/g)||[]);
+      var sw=(x.replace(/\s+/g,'').match(allStatusRe)||[]);
       if(sw.length>=2)return false;
       if(/전체|조회|필터|상태별/.test(x)&&sw.length)return false;
-      return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료|주문\s*취소|인도\s*준비|교환권|주문\s*완료|결제\s*완료/.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
+      return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||stRe.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
     }).slice(0,10);if(ml.length){meta=ml.join(' | ');break;}}p=p.parentElement;}
-  cards.push({name:nm,img:isrc,meta:meta,text:rt.slice(0,1700),hi:!!img});
+  cards.push({name:nm,img:isrc,meta:meta,text:rt.slice(0,2400),hi:!!img});
 }
 cards=cards.filter(function(c,i){for(var j=0;j<cards.length;j++){var o=cards[j];
   if(i!==j&&o.text.length<c.text.length&&c.text.indexOf(o.text.slice(0,100))>=0&&(o.hi||(o.name&&o.name.length>=4)))return false;}return true;}).slice(0,60);
@@ -250,24 +258,84 @@ var hidden=document.body?(document.body.textContent||''):'';
 var combined=full;
 if(hidden.length>full.length+200)combined=full+'\n'+hidden.slice(0,60000);
 return JSON.stringify({url:location.href,title:document.title||'',cardCount:cards.length,
-  textLen:combined.length,sample:combined.replace(/\s+/g,' ').slice(0,220),cards:cards,text:combined.slice(0,60000)});
-}catch(e){return JSON.stringify({url:location.href,title:'',cardCount:0,textLen:0,sample:'',cards:[],text:''});}})()"""
+  textLen:combined.length,busy:!!document.querySelector('[aria-busy="true"],[class*="loading"]:not([style*="display: none"]),[class*="spinner"]'),
+  sample:combined.replace(/\s+/g,' ').slice(0,220),cards:cards,text:combined.slice(0,60000)});
+}catch(e){return JSON.stringify({url:location.href,title:'',cardCount:0,textLen:0,busy:false,sample:'',cards:[],text:''});}})()"""
+
+    /**
+     * AJAX/지연 렌더링이 끝났는지 판단용. 본문 글자 수와 앞·뒤 표본으로 서명을 만들고
+     * 로딩 표시가 보이는지 알려준다. 반환 JSON: {sig, len, busy, url}
+     */
+    fun pageStateJs(): String = """(function(){try{
+var b=document.body;
+var t=b?(b.innerText||b.textContent||''):'';
+var busy=!!document.querySelector('[aria-busy="true"],.loading:not([style*="display: none"]),[class*="load_more"]:not([style*="display: none"])');
+if(/불러오는\s*중|로딩\s*중/.test(t.slice(0,3000)))busy=true;
+return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.length,busy:busy,url:location.href});
+}catch(e){return JSON.stringify({sig:'',len:0,busy:false,url:location.href});}})()"""
 
     fun mergeCollected(collected: MutableList<Purchase>, items: List<Purchase>) {
         for (it in items) {
             if (ImportParser.isJunkItem(it)) continue
             val idx = collected.indexOfFirst { e ->
-                e.name == it.name && e.priceUsd == it.priceUsd && e.priceKrw == it.priceKrw &&
-                    (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo)
+                val sameName = e.name.equals(it.name, ignoreCase = true) &&
+                    e.priceUsd == it.priceUsd && e.priceKrw == it.priceKrw
+                if (!sameName) return@indexOfFirst false
+                val eHasOrder = e.orderNo.isNotBlank()
+                val itHasOrder = it.orderNo.isNotBlank()
+                val eHasVoucher = e.voucherNo.isNotBlank()
+                val itHasVoucher = it.voucherNo.isNotBlank()
+                // 교환권·주문번호가 둘 다 있는데 서로 다르면 다른 주문이다
+                if (eHasVoucher && itHasVoucher && e.voucherNo != it.voucherNo) return@indexOfFirst false
+                if (eHasOrder && itHasOrder && e.orderNo != it.orderNo) return@indexOfFirst false
+                // 한쪽은 주문번호만, 다른 쪽은 교환권만 있으면 서로 다른 구매로 본다
+                if (eHasOrder && !eHasVoucher && itHasVoucher && !itHasOrder) return@indexOfFirst false
+                if (itHasOrder && !itHasVoucher && eHasVoucher && !eHasOrder) return@indexOfFirst false
+                // 같은 번호이거나, 한쪽에 식별 정보가 아예 없을 때만 같은 건으로 합친다
+                (eHasOrder && itHasOrder && e.orderNo == it.orderNo) ||
+                    (eHasVoucher && itHasVoucher && e.voucherNo == it.voucherNo) ||
+                    (!eHasOrder && !eHasVoucher) || (!itHasOrder && !itHasVoucher)
             }
             if (idx < 0) collected.add(it)
             else {
-                // 같은 주문이 여러 탭에 나오면 더 구체적인 구분을 남긴다
+                // 같은 주문이 여러 탭/숨은 패널에 나오면 더 구체적인 구분을 대표로 삼고,
+                // 비어 있던 정보(주문번호·교환권·출국일·인도장·썸네일)는 서로 채운다
                 fun rank(c: String) = when (c) {
                     "오프라인" -> 4; "출국장", "입국장" -> 3; "온라인" -> 2; else -> 1
                 }
-                if (rank(it.channel) > rank(collected[idx].channel)) collected[idx] = it
+                val old = collected[idx]
+                val base = if (rank(it.channel) > rank(old.channel)) it else old
+                val other = if (base === old) it else old
+                fun fill(a: String, b: String) = a.ifBlank { b }
+                base.orderNo = fill(base.orderNo, other.orderNo)
+                base.voucherNo = fill(base.voucherNo, other.voucherNo)
+                base.pickupDate = fill(base.pickupDate, other.pickupDate)
+                base.purchaseDate = fill(base.purchaseDate, other.purchaseDate)
+                base.flightNo = fill(base.flightNo, other.flightNo)
+                base.departureTime = fill(base.departureTime, other.departureTime)
+                base.location = fill(base.location, other.location)
+                base.brand = fill(base.brand, other.brand)
+                base.option = fill(base.option, other.option)
+                base.imageUrl = fill(base.imageUrl, other.imageUrl)
+                // 상태: 비어 있으면 채우고, 잘못 읽힌 수령완료보다 진행 상태를 우선하며,
+                // 진행 상태끼리는 더 구체적인 쪽(인도장 도착 > 상품 준비 > 주문 완료)을 남긴다
+                if (other.status.isNotBlank() && (base.status.isBlank() ||
+                        (base.isReceived() && !other.isReceived() && !other.isCanceled()) ||
+                        (!base.isReceived() && !base.isCanceled() && statusRank(other.status) > statusRank(base.status)))) {
+                    base.status = other.status
+                }
+                collected[idx] = base
             }
+        }
+    }
+
+    private fun statusRank(status: String): Int {
+        val c = status.replace(" ", "")
+        return when {
+            c.isBlank() -> 0
+            c.contains("인도장도착") || c.contains("수령대기") || c.contains("인도준비") || c.contains("출국대기") -> 3
+            c.contains("운송중") || c.contains("배송중") || c.contains("상품준비") -> 2
+            else -> 1
         }
     }
 }

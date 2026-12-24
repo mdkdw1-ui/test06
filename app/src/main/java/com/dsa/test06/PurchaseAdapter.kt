@@ -56,10 +56,21 @@ class PurchaseAdapter(
     class ItemVH(v: View) : RecyclerView.ViewHolder(v) {
         private val thumb: ImageView = v.findViewById(R.id.itemThumb)
         private val name: TextView = v.findViewById(R.id.itemName)
+        private val channel: TextView = v.findViewById(R.id.itemChannel)
+        private val status: TextView = v.findViewById(R.id.itemStatus)
+        private val dday: TextView = v.findViewById(R.id.itemDday)
         private val detail: TextView = v.findViewById(R.id.itemDetail)
         private val meta: TextView = v.findViewById(R.id.itemMeta)
         private val price: TextView = v.findViewById(R.id.itemPrice)
         private val date: TextView = v.findViewById(R.id.itemDate)
+
+        private fun pill(tv: TextView, text: String, bg: Int, color: Int) {
+            if (text.isBlank()) { tv.visibility = View.GONE; return }
+            tv.visibility = View.VISIBLE
+            tv.text = text
+            tv.setBackgroundResource(bg)
+            tv.setTextColor(color)
+        }
 
         fun bind(p: Purchase, onClick: (Purchase) -> Unit, onLongClick: (Purchase) -> Unit) {
             ThumbLoader.load(thumb, p.imageUrl, p.name, p.brand)
@@ -67,59 +78,87 @@ class PurchaseAdapter(
                 if (p.brand.isNotBlank()) append(p.brand + " ")
                 append(p.name.ifBlank { "(상품명 없음)" })
             }
+
+            // 구분 배지 (온라인/오프라인/출국장/입국장)
+            when (p.channel) {
+                "온라인" -> pill(channel, "온라인", R.drawable.bg_pill_online, Color.parseColor("#93C5FD"))
+                "오프라인" -> pill(channel, "오프라인", R.drawable.bg_pill_offline, Color.parseColor("#C4B5FD"))
+                "출국장" -> pill(channel, "출국장", R.drawable.bg_pill_dep, Color.parseColor("#FCD34D"))
+                "입국장" -> pill(channel, "입국장", R.drawable.bg_pill_arr, Color.parseColor("#F9A8D4"))
+                else -> pill(channel, p.channel, R.drawable.bg_pill_neutral, Color.parseColor("#A9B8D0"))
+            }
+
+            // 상태 배지
+            when {
+                p.status.isBlank() -> pill(status, "", R.drawable.bg_pill_neutral, Color.WHITE)
+                p.isCanceled() -> pill(status, p.status, R.drawable.bg_pill_cancel, Color.parseColor("#F87171"))
+                p.isReceived() -> pill(status, p.status, R.drawable.bg_pill_received, Color.parseColor("#4ADE80"))
+                else -> pill(status, p.status, R.drawable.bg_pill_active, Color.parseColor("#7DD3FC"))
+            }
+
+            // D-day 배지
+            val days = p.daysUntilPickup()
+            when {
+                p.isReceived() || days == null -> pill(dday, "", R.drawable.bg_pill_neutral, Color.WHITE)
+                days == 0L -> pill(dday, "D-DAY", R.drawable.bg_pill_dday, Color.parseColor("#FCA5A5"))
+                days in 1L..3L -> pill(dday, "D-$days", R.drawable.bg_pill_soon, Color.parseColor("#FBBF24"))
+                days < 0L -> pill(dday, "출국 지남", R.drawable.bg_pill_neutral, Color.parseColor("#A9B8D0"))
+                else -> pill(dday, "D-$days", R.drawable.bg_pill_neutral, Color.parseColor("#A9B8D0"))
+            }
+
             detail.text = buildString {
                 if (p.option.isNotBlank()) append("옵션 " + p.option)
-                if (p.status.isNotBlank()) {
-                    if (isNotEmpty()) append(" · ")
-                    append(p.status)
-                }
                 if (p.purchaseDate.isNotBlank()) {
                     if (isNotEmpty()) append(" · ")
                     append("구매 " + p.purchaseDate)
                 }
             }
             detail.visibility = if (detail.text.isEmpty()) View.GONE else View.VISIBLE
+
             meta.text = buildString {
-                if (p.channel.isNotBlank()) append("[" + p.channel + "] ")
                 append(p.store.ifBlank { "면세점 미정" })
-                append(" · 수량 " + p.quantity)
+                if (p.quantity > 1) append(" · 수량 " + p.quantity)
                 if (p.orderNo.isNotBlank()) append(" · 주문 " + p.orderNo)
+                if (p.voucherNo.isNotBlank()) append(" · 교환권 " + p.voucherNo)
             }
-            val usd = NumberFormat.getNumberInstance(Locale.US).format(p.priceUsd)
-            val krw = NumberFormat.getNumberInstance(Locale.KOREA).format(p.priceKrw.toLong())
+
             price.text = buildString {
-                append("USD " + usd)
-                if (p.listPriceUsd > p.priceUsd && p.priceUsd > 0) {
-                    val pct = ((1 - p.priceUsd / p.listPriceUsd) * 100).toInt()
-                    append(" (정가 $" + Purchase.trimNum(p.listPriceUsd) + ", " + pct + "% 할인)")
+                if (p.priceUsd <= 0 && p.priceKrw <= 0) {
+                    append("가격 미확인")
+                    return@buildString
                 }
-                if (p.priceKrw > 0) append(" / ₩" + krw)
+                if (p.priceUsd > 0) {
+                    append("USD " + NumberFormat.getNumberInstance(Locale.US).format(p.priceUsd))
+                    if (p.listPriceUsd > p.priceUsd) {
+                        val pct = ((1 - p.priceUsd / p.listPriceUsd) * 100).toInt()
+                        append("  (정가 $" + Purchase.trimNum(p.listPriceUsd) + ", " + pct + "% 할인)")
+                    }
+                }
+                if (p.priceKrw > 0) {
+                    if (p.priceUsd > 0) append("  /  ")
+                    append("₩" + NumberFormat.getNumberInstance(Locale.KOREA).format(p.priceKrw.toLong()))
+                }
             }
-            val days = p.daysUntilPickup()
-            val dLabel = when {
-                days == null -> ""
-                days == 0L -> " · D-DAY"
-                days > 0L -> " · D-$days"
-                else -> " · 출국완료"
-            }
+            price.setTextColor(if (p.priceUsd <= 0 && p.priceKrw <= 0) Color.parseColor("#7C8DA8") else Color.parseColor("#F6DC9E"))
+
             date.text = buildString {
                 append("출발 " + p.pickupDate.ifBlank { "미정" })
                 if (p.departureTime.isNotBlank()) append(" " + p.departureTime)
                 if (p.flightNo.isNotBlank()) append(" · " + p.flightNo)
-                append(dLabel)
-                if (p.location.isNotBlank()) append(" · " + p.location)
+                if (p.location.isNotBlank()) append(" · 📍" + p.location)
             }
             date.setTextColor(
                 when {
-                    !p.isReceived() && days == 0L -> Color.parseColor("#DC2626")
-                    !p.isReceived() && days != null && days in 1L..3L -> Color.parseColor("#B45309")
-                    else -> Color.parseColor("#475569")
+                    p.isPendingPickup() && days == 0L -> Color.parseColor("#FCA5A5")
+                    p.isPendingPickup() && days != null && days in 1L..3L -> Color.parseColor("#FBBF24")
+                    else -> Color.parseColor("#A9B8D0")
                 }
             )
             itemView.alpha = when {
-                days == 0L -> 1.0f
-                days != null && days < 0L -> 0.55f
-                else -> 0.96f
+                p.isCanceled() -> 0.55f
+                p.status.isBlank() && p.isReceived() -> 0.7f
+                days != null && days < 0L && !p.isReceived() -> 0.8f
+                else -> 1.0f
             }
             itemView.setOnClickListener { onClick(p) }
             itemView.setOnLongClickListener { onLongClick(p); true }

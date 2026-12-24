@@ -1,0 +1,131 @@
+package com.dsa.test06
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OrderTabsTest {
+
+    @Test
+    fun shinshegaeTabsMapToChannels() {
+        assertEquals("온라인", OrderTabs.channelOf("온라인몰"))
+        assertEquals("출국장", OrderTabs.channelOf("출국장"))
+        assertEquals("입국장", OrderTabs.channelOf("입국장"))
+        assertEquals("오프라인", OrderTabs.channelOf("오프라인 지점"))
+        assertEquals("오프라인", OrderTabs.channelOf("오프라인"))
+        assertEquals(listOf("온라인몰", "출국장", "입국장", "오프라인 지점", "온라인", "오프라인"), OrderTabs.channels)
+    }
+
+    @Test
+    fun probeJsRecognizesShinshegaeTabNames() {
+        val js = OrderTabs.probeTabsJs()
+        listOf("온라인몰", "출국장", "입국장", "오프라인지점", "오프라인 지점", "aria-selected", "select").forEach {
+            assertTrue("probeTabsJs 에 '$it' 없음", js.contains(it))
+        }
+    }
+
+    @Test
+    fun expandPeriodJsHandlesSelectChipAndDateInputs() {
+        val js = OrderTabs.expandPeriodJs()
+        listOf("전체기간", "개월", "년", "최대", "기간", "시작일", "종료일", "조회하기", "input").forEach {
+            assertTrue("expandPeriodJs 에 '$it' 없음", js.contains(it))
+        }
+    }
+
+    @Test
+    fun readPageJsCollectsCardsMetaStatusAndHiddenText() {
+        val js = OrderTabs.readPageJs()
+        listOf("인도장", "교환권",
+            "수령\\s*완료", "인도장\\s*도착", "운송\\s*중", "수령\\s*대기",
+            "textContent", "busy", "cardCount", "sample"
+        ).forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+    }
+
+    @Test
+    fun pageStateJsProvidesSignatureAndBusyFlag() {
+        val js = OrderTabs.pageStateJs()
+        listOf("sig", "busy", "aria-busy", "loading").forEach {
+            assertTrue("pageStateJs 에 '$it' 없음", js.contains(it))
+        }
+    }
+
+    @Test
+    fun mergeCollectedDeduplicatesSameItemAcrossTabsAndKeepsRicherChannel() {
+        val collected = mutableListOf<Purchase>()
+        val online = Purchase(name = "윤조에센스", brand = "설화수", priceUsd = 120.0, channel = "온라인",
+            orderNo = "2026122400001111", status = "주문완료")
+        val offline = Purchase(name = "윤조에센스", brand = "설화수", priceUsd = 120.0, channel = "오프라인",
+            orderNo = "2026122400001111", voucherNo = "8801234567", pickupDate = "2026-12-28",
+            location = "명동점", status = "수령대기")
+        OrderTabs.mergeCollected(collected, listOf(online))
+        OrderTabs.mergeCollected(collected, listOf(offline))
+        assertEquals(1, collected.size)
+        val merged = collected[0]
+        assertEquals("오프라인", merged.channel)
+        assertEquals("2026122400001111", merged.orderNo)
+        assertEquals("8801234567", merged.voucherNo)
+        assertEquals("2026-12-28", merged.pickupDate)
+        assertEquals("명동점", merged.location)
+        assertEquals("수령대기", merged.status)
+    }
+
+    @Test
+    fun mergeCollectedKeepsOnlineOrderAndOfflineVoucherOfSameProductSeparate() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "윤조에센스", priceUsd = 120.0, channel = "온라인", orderNo = "2026122400001111")
+        ))
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "윤조에센스", priceUsd = 120.0, channel = "오프라인", voucherNo = "8801234567")
+        ))
+        assertEquals(2, collected.size)
+    }
+
+    @Test
+    fun mergeCollectedKeepsDifferentOrdersAndDifferentVouchersSeparate() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "카드홀더", priceUsd = 90.0, channel = "온라인", orderNo = "A0000001"),
+            Purchase(name = "카드홀더", priceUsd = 90.0, channel = "온라인", orderNo = "B0000002"),
+            Purchase(name = "카드홀더", priceUsd = 90.0, channel = "오프라인", voucherNo = "V1"),
+            Purchase(name = "카드홀더", priceUsd = 90.0, channel = "오프라인", voucherNo = "V2")
+        ))
+        assertEquals(4, collected.size)
+    }
+
+    @Test
+    fun mergeCollectedSkipsJunkItems() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "마이픽", priceUsd = 1.0, channel = "온라인"),
+            Purchase(name = "SSGDF서비스", priceUsd = 1.0, channel = "온라인"),
+            Purchase(name = "립밤 3.5g", priceUsd = 22.0, channel = "온라인")
+        ))
+        assertEquals(1, collected.size)
+        assertEquals("립밤 3.5g", collected[0].name)
+    }
+
+    @Test
+    fun mergeCollectedPrefersActiveStatusOverMisparsedReceived() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "자음생세럼", priceUsd = 80.0, channel = "온라인", orderNo = "O1", status = "수령완료")
+        ))
+        // 필터 문구를 잘못 읽힌 수령완료보다 다른 탭의 진행 상태(주문완료)를 우선한다
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "자음생세럼", priceUsd = 80.0, channel = "온라인", orderNo = "O1", status = "주문완료")
+        ))
+        assertEquals("주문완료", collected[0].status)
+        // 더 구체적인 진행 상태(인도장도착)가 오면 갱신하고, 뒤늦은 주문완료로 되돌리지 않는다
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "자음생세럼", priceUsd = 80.0, channel = "온라인", orderNo = "O1", status = "인도장도착")
+        ))
+        assertEquals("인도장도착", collected[0].status)
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "자음생세럼", priceUsd = 80.0, channel = "온라인", orderNo = "O1", status = "주문완료")
+        ))
+        assertEquals("인도장도착", collected[0].status)
+    }
+}

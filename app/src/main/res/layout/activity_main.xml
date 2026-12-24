@@ -1,89 +1,418 @@
 <?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootLayout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_app">
 
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/rootLayout" android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/actionBarSize"
+            android:background="@android:color/transparent"
+            android:theme="@style/ThemeOverlay.App.Toolbar"
+            app:title="면세품 수령 관리"
+            app:titleTextColor="@color/text_primary" />
 
-<com.google.android.material.appbar.MaterialToolbar
-android:id="@+id/toolbar"
-android:layout_width="match_parent"
-android:layout_height="?attr/actionBarSize"
-app:title="면세점 수령 관리" />
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            android:id="@+id/swipeRefresh"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
 
-<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingTop="8dp">
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/scrollView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:fillViewport="true"
+                android:paddingHorizontal="14dp"
+                android:paddingBottom="96dp"
+                android:scrollbars="none">
 
-<HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none">
-<com.google.android.material.chip.ChipGroup android:id="@+id/personGroup" android:layout_width="wrap_content" android:layout_height="wrap_content" app:singleSelection="true" />
-</HorizontalScrollView>
-<com.google.android.material.button.MaterialButton android:id="@+id/loginButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="🔐 면세점 로그인 (선택한 사람 계정)" android:textSize="16sp" />
-<com.google.android.material.button.MaterialButton android:id="@+id/scanButton" style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="🧾 영수증 스캔" />
-<TextView android:id="@+id/personLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="사람 1 합계" android:textSize="13sp" />
-<TextView android:id="@+id/totalUsd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="USD 0" android:textSize="28sp" android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
-<TextView android:id="@+id/totalKrw" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="₩ 0" android:textSize="20sp" />
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:scrollbars="none">
 
-<TextView android:id="@+id/allTotal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="전체 합계 USD 0" android:textSize="14sp" />
-<TextView android:id="@+id/syncStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="" android:textSize="12sp" />
-<TextView android:id="@+id/rateText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1 USD = 1350 KRW" android:textSize="12sp" />
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/personGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:singleSelection="true" />
+                    </HorizontalScrollView>
 
-<HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:scrollbars="none">
+                    <LinearLayout
+                        android:id="@+id/headerCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_header"
+                        android:orientation="vertical"
+                        android:padding="16dp">
 
-<LinearLayout android:id="@+id/storeCards" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" />
-</HorizontalScrollView>
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-<EditText android:id="@+id/searchInput" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:hint="검색 (상품명, 면세점, 주문번호, 편명)" android:imeOptions="actionSearch" android:inputType="text" android:maxLines="1" />
+                            <TextView
+                                android:id="@+id/personLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="전체 합계 · 0건"
+                                android:textColor="@color/gold"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
 
-<com.google.android.material.chip.ChipGroup
-android:id="@+id/sortGroup"
-android:layout_width="match_parent"
-android:layout_height="wrap_content"
-app:selectionRequired="true"
-app:singleSelection="true">
+                            <TextView
+                                android:id="@+id/refreshButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:background="@drawable/bg_btn_outline"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:paddingStart="12dp"
+                                android:paddingTop="6dp"
+                                android:paddingEnd="12dp"
+                                android:paddingBottom="6dp"
+                                android:text="↻ 동기화"
+                                android:textColor="@color/gold_bright"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
-<com.google.android.material.chip.Chip
-android:id="@+id/chipPickup"
-style="@style/Widget.Material3.Chip.Filter"
-android:layout_width="wrap_content"
-android:layout_height="wrap_content"
-android:checked="true"
-android:text="수령일순" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:baselineAligned="true"
+                            android:orientation="horizontal">
 
-<com.google.android.material.chip.Chip
-android:id="@+id/chipPurchase"
-style="@style/Widget.Material3.Chip.Filter"
-android:layout_width="wrap_content"
-android:layout_height="wrap_content"
-android:text="구매일순" />
+                            <TextView
+                                android:id="@+id/totalUsd"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="USD 0"
+                                android:textColor="@color/text_primary"
+                                android:textSize="30sp"
+                                android:textStyle="bold" />
 
-<com.google.android.material.chip.Chip
-android:id="@+id/chipAmount"
-style="@style/Widget.Material3.Chip.Filter"
-android:layout_width="wrap_content"
-android:layout_height="wrap_content"
-android:text="금액순" />
-</com.google.android.material.chip.ChipGroup>
-</LinearLayout>
+                            <TextView
+                                android:id="@+id/totalKrw"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:text="₩ 0"
+                                android:textColor="@color/gold_bright"
+                                android:textSize="17sp" />
+                        </LinearLayout>
 
-<FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-<androidx.recyclerview.widget.RecyclerView
-android:id="@+id/recycler"
-android:layout_width="match_parent"
-android:layout_height="match_parent"
-android:clipToPadding="false"
-android:paddingHorizontal="12dp"
-android:paddingBottom="88dp" />
+                            <TextView
+                                android:id="@+id/ddaySummary"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="예정된 출국 없음"
+                                android:textColor="@color/info_blue"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
 
-<TextView android:id="@+id/emptyText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:text="구매 내역이 없습니다\n+ 버튼으로 추가하세요" android:textAlignment="center" android:visibility="gone" />
-</FrameLayout>
-</LinearLayout>
+                            <TextView
+                                android:id="@+id/rateText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="1 USD = 1350 KRW"
+                                android:textColor="@color/text_muted"
+                                android:textSize="11sp" />
+                        </LinearLayout>
 
-<com.google.android.material.floatingactionbutton.FloatingActionButton
-android:id="@+id/fab"
-android:layout_width="wrap_content"
-android:layout_height="wrap_content"
-android:layout_gravity="bottom|end"
-android:layout_margin="16dp"
-android:contentDescription="추가"
-app:srcCompat="@android:drawable/ic_menu_add" />
+                        <TextView
+                            android:id="@+id/allTotal"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="전체 합계 USD 0"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="10dp"
+                            android:layout_marginBottom="8dp"
+                            android:background="#22344F" />
+
+                        <TextView
+                            android:id="@+id/syncStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:lineSpacingExtra="2dp"
+                            android:text=""
+                            android:textColor="@color/text_muted"
+                            android:textSize="11sp" />
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/storeCards"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/loginButton"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="1"
+                            android:text="🔐 면세점 로그인"
+                            android:textColor="#1B1407"
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/gold"
+                            app:cornerRadius="14dp"
+                            app:iconPadding="4dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/scanButton"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:text="🧾 영수증 스캔"
+                            android:textColor="@color/gold_bright"
+                            android:textSize="14sp"
+                            app:cornerRadius="14dp"
+                            app:strokeColor="#3A5480" />
+                    </LinearLayout>
+
+                    <EditText
+                        android:id="@+id/searchInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_search"
+                        android:hint="🔍  상품명 · 브랜드 · 면세점 · 주문번호 · 편명 검색"
+                        android:imeOptions="actionSearch"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13sp" />
+
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:scrollbars="none">
+
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/channelGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:selectionRequired="true"
+                            app:singleSelection="true">
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipChAll"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true"
+                                android:text="전체 구분" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipChOnline"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="온라인" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipChOffline"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="오프라인" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipChDep"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="출국장" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipChArr"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="입국장" />
+                        </com.google.android.material.chip.ChipGroup>
+                    </HorizontalScrollView>
+
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:scrollbars="none">
+
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/statusGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:selectionRequired="true"
+                            app:singleSelection="true">
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipStPending"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true"
+                                android:text="수령대기" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipStSoon"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="D-3 임박" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipStAll"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="전체 상태" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipStReceived"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="수령완료" />
+                        </com.google.android.material.chip.ChipGroup>
+                    </HorizontalScrollView>
+
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:scrollbars="none">
+
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/sortGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:selectionRequired="true"
+                            app:singleSelection="true">
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipPickup"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true"
+                                android:text="수령일순" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipPurchase"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="구매일순" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipAmount"
+                                style="@style/Chip.Text"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="금액순" />
+                        </com.google.android.material.chip.ChipGroup>
+                    </HorizontalScrollView>
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/syncProgress"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:visibility="gone"
+                        app:indicatorColor="@color/gold"
+                        app:trackColor="@color/surface_light"
+                        app:trackCornerRadius="2dp"
+                        app:trackThickness="3dp" />
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/recycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:clipToPadding="false"
+                        android:nestedScrollingEnabled="false"
+                        android:paddingBottom="16dp" />
+
+                    <TextView
+                        android:id="@+id/emptyText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:lineSpacingExtra="4dp"
+                        android:paddingTop="36dp"
+                        android:paddingBottom="36dp"
+                        android:text="아직 등록된 면세품이 없습니다\n🔐 로그인 가져오기 또는 + 로 추가해 보세요"
+                        android:textAlignment="center"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+    </LinearLayout>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fab"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="18dp"
+        android:contentDescription="추가"
+        app:backgroundTint="@color/gold"
+        app:srcCompat="@android:drawable/ic_menu_add"
+        app:tint="#1B1407" />
 </FrameLayout>

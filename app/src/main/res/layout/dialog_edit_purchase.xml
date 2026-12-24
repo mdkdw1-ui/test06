@@ -23,6 +23,7 @@
         </LinearLayout>
 
         <EditText android:id="@+id/editListUsd" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="정가(USD, 할인 전)" android:inputType="numberDecimal" />
+        <EditText android:id="@+id/editVoucher" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="교환권/인도번호 (선택)" />
         <EditText android:id="@+id/editStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="상태 (주문완료/인도완료 등)" />
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">

@@ -7,6 +7,7 @@
     <item android:id="@+id/action_export" android:title="내보내기" app:showAsAction="never"/>
     <item android:id="@+id/action_import" android:title="가져오기" app:showAsAction="never"/>
     <item android:id="@+id/action_sync" android:title="지금 자동 동기화" app:showAsAction="never"/>
+    <item android:id="@+id/action_diag" android:title="진단 로그 보기·복사" app:showAsAction="never"/>
     <item android:id="@+id/action_oracle" android:title="개인 Oracle 서버 동기화" app:showAsAction="never"/>
     <item android:id="@+id/action_remind_test" android:title="D-3 알림 테스트" app:showAsAction="never"/>
     <item android:id="@+id/action_received" android:title="수령완료 보기" app:showAsAction="never"/>

@@ -80,6 +80,25 @@ object AutoSync {
     fun lastReport(context: Context): String =
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("report", "") ?: ""
 
+    /** 마지막 파싱/동기화 진단 로그 (메인 화면 '진단 로그 보기'에서 복사 가능) */
+    fun saveDiag(context: Context, text: String) {
+        try {
+            context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .putString("diag", text)
+                .putLong("diag_at", System.currentTimeMillis())
+                .apply()
+        } catch (e: Exception) { }
+    }
+
+    fun lastDiag(context: Context): String {
+        val p = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val d = p.getString("diag", "") ?: ""
+        val at = p.getLong("diag_at", 0L)
+        if (d.isBlank()) return "아직 진단 로그가 없습니다. 로그인 가져오기나 동기화를 한 번 실행해 주세요."
+        val head = if (at > 0) "[" + SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(Date(at)) + "] " else ""
+        return head + d
+    }
+
     fun savedSessionSummary(context: Context): String {
         val list = mutableListOf<String>()
         for (p in Profiles.loadProfiles(context)) {
@@ -108,6 +127,13 @@ object AutoSync {
             sb.append("동기화: 아직 실행 전")
         }
         sb.append("  |  ").append(savedSessionSummary(context))
+        // 면세점별 성공/실패/건수 요약 (진단 줄은 빼고)
+        val report = p.getString("report", "") ?: ""
+        val summary = report.lines()
+            .filter { it.isNotBlank() && !it.trimStart().startsWith("진단") }
+            .take(6)
+            .joinToString(" · ")
+        if (summary.isNotBlank()) sb.append("\n").append(summary)
         if (expired.isNotBlank()) sb.append("\n⚠ 로그인 만료: ").append(expired).append(" — 다시 로그인하세요")
         return sb.toString()
     }
@@ -203,6 +229,7 @@ object AutoSync {
     }
 
     private val orderLinkTexts = listOf(
+        "주문/인도내역", "주문·인도내역", "주문인도내역", "인도내역",
         "주문내역", "주문·취소내역", "주문/취소내역", "주문취소내역",
         "구매내역", "쇼핑내역", "주문조회", "주문/배송조회", "교환권 조회", "교환권"
     )
@@ -231,9 +258,12 @@ object AutoSync {
                 .joinToString(" · ") { it + " " + (tabCounts[it] ?: 0) + "건" }
         lateinit var web: WebView
 
+        var timeoutRunnable: Runnable? = null
+
         fun finish(result: String, a: Int = 0, u: Int = 0, note: String = "") {
             if (finished) return
             finished = true
+            try { timeoutRunnable?.let { handler.removeCallbacks(it) } } catch (e: Exception) { }
             try {
                 val curUrl = web.url ?: lastSeenUrl
                 PersonSessions.capture(context, profile.id, store, curUrl)
@@ -243,14 +273,18 @@ object AutoSync {
             done(result, a, u, note)
         }
 
-        // 면세점당 최대 120초 (탭 4개 x 기간 확장 포함)
-        handler.postDelayed({
+        val tr = Runnable {
             val shortUrl = lastSeenUrl.take(70)
             finish(if (loginSeen > 0) "expired" else "timeout", note = "중단 URL: $shortUrl")
-        }, 120000)
+        }
+        timeoutRunnable = tr
+        // 면세점당 최대 150초 (탭 4개 x 기간 확장 포함)
+        handler.postDelayed(tr, 150000)
 
         fun finishCollect() {
             val diagText = diag.joinToString(" / ")
+            saveDiag(context, "[${profile.name} · $store] " +
+                (if (tabCountText().isNotBlank()) tabCountText() + "\n" else "") + diag.joinToString("\n"))
             if (collectedItems.isEmpty()) {
                 finish("empty", note = tabCountText() + " 확인 URL: ${lastSeenUrl.take(70)}" +
                     if (diagText.isNotBlank()) "\n  진단: $diagText" else "")
@@ -342,12 +376,18 @@ object AutoSync {
                             handler.postDelayed({ if (!finished) clickCurrentTab() }, 2800)
                         } else {
                             clickStage = 0
-                            readCurrentTab()
+                            AjaxWaiter.wait(web, handler, maxMs = 2600, initialDelayMs = 500) {
+                                if (!finished) readCurrentTab()
+                            }
                         }
                     }, if (direct) 3500 else 2200)
                 } else if (clickStage == 1) {
                     clickStage = 0
-                    handler.postDelayed({ if (!finished) readCurrentTab() }, 800)
+                    handler.postDelayed({
+                        if (!finished) AjaxWaiter.wait(web, handler, maxMs = 2200, initialDelayMs = 400) {
+                            if (!finished) readCurrentTab()
+                        }
+                    }, 800)
                 } else if (tabRetry < 1) {
                     tabRetry++
                     handler.postDelayed({ clickCurrentTab() }, 1800)
@@ -431,7 +471,7 @@ object AutoSync {
                     if (loginSeen >= 2) finish("expired", note = "로그인 화면 감지")
                     return@evaluateJavascript
                 }
-                val orderWords = listOf("주문내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
+                val orderWords = listOf("주문내역", "주문/인도내역", "인도내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
                 val hasOrder = orderWords.any { text.contains(it) }
                 val urlOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
                     .any { lower.contains(it) }
@@ -448,6 +488,11 @@ object AutoSync {
                     (hasOrder && myLinkTexts.any { text.contains(it) }) ||
                     (urlOrder && hasOrder)
                 if (!loggedIn || navCount >= 4) return@evaluateJavascript
+                // 신세계는 주문내역 주소로 바로 이동한다 (마이페이지 첫 화면 메뉴 구조에 기대지 않음)
+                if (store == "신세계면세점" && !cur.contains("initMyOrderList") && !lower.contains("login")) {
+                    navCount++; lastNav = "https://www.ssgdfs.com/kr/mypage/initMyOrderList"
+                    web.loadUrl(lastNav); return@evaluateJavascript
+                }
                 val target = findLink(links, orderLinkTexts) ?: findLink(links, myLinkTexts) ?: return@evaluateJavascript
                 val (linkText, href) = target
                 if (href.isNotBlank() && !href.startsWith("javascript") && href != cur && href != lastNav) {
@@ -591,12 +636,15 @@ object AutoSync {
             val match = existing.firstOrNull { e ->
                 e.person == personName && e.store == it.store &&
                     ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
+                        (e.voucherNo.isNotBlank() && e.voucherNo == it.voucherNo && e.name == it.name) ||
                         (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank() &&
-                            (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo)))
+                            (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo) &&
+                            (e.voucherNo.isBlank() || it.voucherNo.isBlank() || e.voucherNo == it.voucherNo)))
             } ?: existing.firstOrNull { e ->
-                // 같은 주문번호가 다른 사람으로 저장돼 있으면 이 계정 주인으로 옮긴다
-                e.store == it.store && e.orderNo.isNotBlank() &&
-                    e.orderNo == it.orderNo && e.name == it.name
+                // 같은 주문번호/교환권이 다른 사람으로 저장돼 있으면 이 계정 주인으로 옮긴다
+                e.store == it.store && e.name == it.name &&
+                    ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo) ||
+                        (e.voucherNo.isNotBlank() && e.voucherNo == it.voucherNo))
             }?.also { if (it.person != personName) { it.person = personName; updated++ } }
             if (match == null) {
                 if (it.isReceived()) continue
@@ -614,6 +662,7 @@ object AutoSync {
                 match.option = upd(match.option, it.option)
                 match.channel = upd(match.channel, it.channel)
                 match.orderNo = upd(match.orderNo, it.orderNo)
+                match.voucherNo = upd(match.voucherNo, it.voucherNo)
                 match.departureTime = upd(match.departureTime, it.departureTime)
                 match.imageUrl = upd(match.imageUrl, it.imageUrl)
                 if (it.listPriceUsd > 0 && it.listPriceUsd != match.listPriceUsd) {

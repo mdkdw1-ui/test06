@@ -1,9 +1,14 @@
 package com.dsa.test06
 
 import android.app.DatePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
@@ -23,6 +28,8 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONArray
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -44,7 +51,17 @@ class MainActivity : AppCompatActivity() {
     private var query = ""
     private var profiles: MutableList<String> = mutableListOf()
     private var selectedPerson = ""
-    private var showReceived = false // 수령 완료 건은 기본으로 표시하지 않는다
+    // 상태 필터: pending(수령대기·기본) / soon(D-3 임박) / all(전체) / received(수령완료)
+    private var statusFilter = "pending"
+    private var channelFilter = "" // ""=전체, 온라인/오프라인/출국장/입국장
+    private var bindingChips = false
+    private val syncUiHandler = Handler(Looper.getMainLooper())
+    private val syncUiRunnable = object : Runnable {
+        override fun run() {
+            updateSyncUi()
+            if (AutoSync.isRunning()) syncUiHandler.postDelayed(this, 800)
+        }
+    }
 
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -282,10 +299,10 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
                 R.id.action_sync -> { runManualSync(); true }
                 R.id.action_received -> {
-                    showReceived = !showReceived
-                    item.title = if (showReceived) "수령완료 숨기기" else "수령완료 보기"
-                    refresh(); true
+                    statusFilter = if (statusFilter == "pending" || statusFilter == "soon") "all" else "pending"
+                    syncStatusChip(); refresh(); true
                 }
+                R.id.action_diag -> { showDiagnostics(); true }
                 R.id.action_oracle -> { showOracleSettings(); true }
                 R.id.action_remind_test -> { PickupReminder.checkAndNotify(this, force = true); toast("D-3 알림을 확인했습니다"); true }
                 R.id.action_update -> { checkUpdate(); true }
@@ -297,7 +314,30 @@ class MainActivity : AppCompatActivity() {
             .setOnClickListener { showLoginChoice() }
         findViewById<com.google.android.material.button.MaterialButton>(R.id.scanButton)
             .setOnClickListener { showScanChoice() }
-        findViewById<TextView>(R.id.syncStatus).setOnClickListener { runManualSync() }
+        findViewById<TextView>(R.id.syncStatus).setOnClickListener { showDiagnostics() }
+        findViewById<TextView>(R.id.refreshButton).setOnClickListener { runManualSync() }
+        findViewById<SwipeRefreshLayout>(R.id.swipeRefresh).setOnRefreshListener { runManualSync() }
+        findViewById<ChipGroup>(R.id.channelGroup).setOnCheckedStateChangeListener { _, ids ->
+            if (bindingChips) return@setOnCheckedStateChangeListener
+            channelFilter = when (ids.firstOrNull()) {
+                R.id.chipChOnline -> "온라인"
+                R.id.chipChOffline -> "오프라인"
+                R.id.chipChDep -> "출국장"
+                R.id.chipChArr -> "입국장"
+                else -> ""
+            }
+            refresh()
+        }
+        findViewById<ChipGroup>(R.id.statusGroup).setOnCheckedStateChangeListener { _, ids ->
+            if (bindingChips) return@setOnCheckedStateChangeListener
+            statusFilter = when (ids.firstOrNull()) {
+                R.id.chipStSoon -> "soon"
+                R.id.chipStAll -> "all"
+                R.id.chipStReceived -> "received"
+                else -> "pending"
+            }
+            syncStatusChip(); refresh()
+        }
         profiles = Profiles.load(this)
         selectedPerson = Profiles.selected(this)
         if (selectedPerson != "전체" && selectedPerson !in profiles) selectedPerson = profiles[0]
@@ -352,6 +392,63 @@ class MainActivity : AppCompatActivity() {
         AutoSync.syncOnLaunch(this) {
             purchases = PurchaseStore.load(this); PickupReminder.checkAndNotify(this, force = false); refresh()
         }
+        syncStatusChip()
+        startSyncPoll()
+    }
+
+    override fun onDestroy() {
+        syncUiHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun startSyncPoll() {
+        syncUiHandler.removeCallbacks(syncUiRunnable)
+        syncUiHandler.post(syncUiRunnable)
+    }
+
+    private fun updateSyncUi() {
+        try {
+            findViewById<LinearProgressIndicator>(R.id.syncProgress).visibility =
+                if (AutoSync.isRunning()) View.VISIBLE else View.GONE
+            findViewById<TextView>(R.id.syncStatus).text = AutoSync.statusText(this)
+        } catch (e: Exception) { }
+    }
+
+    private fun syncStatusChip() {
+        bindingChips = true
+        val id = when (statusFilter) {
+            "soon" -> R.id.chipStSoon
+            "all" -> R.id.chipStAll
+            "received" -> R.id.chipStReceived
+            else -> R.id.chipStPending
+        }
+        try { findViewById<ChipGroup>(R.id.statusGroup).check(id) } catch (e: Exception) { }
+        bindingChips = false
+        try {
+            val show = !(statusFilter == "pending" || statusFilter == "soon")
+            findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar).menu
+                .findItem(R.id.action_received)?.title = if (show) "수령완료 숨기기" else "수령완료 보기"
+        } catch (e: Exception) { }
+    }
+
+    private fun copyText(label: String, text: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            toast("클립보드에 복사했습니다")
+        } catch (e: Exception) { toast("복사 실패") }
+    }
+
+    private fun showDiagnostics() {
+        val report = AutoSync.lastReport(this).ifBlank { "아직 동기화 기록이 없습니다." }
+        val diag = AutoSync.lastDiag(this)
+        val full = "[동기화 결과]\n" + report + "\n\n[파싱 진단]\n" + diag
+        AlertDialog.Builder(this)
+            .setTitle("진단 로그")
+            .setMessage(full)
+            .setPositiveButton("닫기", null)
+            .setNeutralButton("전체 복사") { _, _ -> copyText("면세점 진단 로그", full) }
+            .show()
     }
 
     private fun currentPerson(): String =
@@ -415,10 +512,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun filteredSorted(): List<Purchase> {
-        val list = purchases.filter { p -> (showReceived || !p.isReceived()) &&
-            (selectedPerson == "전체" || p.person == selectedPerson) && (
-            query.isEmpty() || listOf(p.name, p.brand, p.option, p.store, p.channel, p.status, p.orderNo, p.flightNo)
-                .any { it.lowercase().contains(query) })
+        val list = purchases.filter { p ->
+            val statusOk = when (statusFilter) {
+                "pending" -> !p.isReceived()
+                "soon" -> !p.isReceived() && (p.daysUntilPickup()?.let { it in 0L..3L } == true)
+                "received" -> p.isReceived()
+                else -> true
+            }
+            statusOk && (channelFilter.isBlank() || p.channel == channelFilter) &&
+                (selectedPerson == "전체" || p.person == selectedPerson) && (
+                query.isEmpty() || listOf(p.name, p.brand, p.option, p.store, p.channel, p.status,
+                    p.orderNo, p.flightNo, p.voucherNo, p.location)
+                    .any { it.lowercase().contains(query) })
         }
         val today = LocalDate.now().toString()
         return when (sortMode) {
@@ -434,9 +539,12 @@ class MainActivity : AppCompatActivity() {
     private fun refresh() {
         updateLoginButton()
         val rate = RateRepo.rate
-        val visible = if (showReceived) purchases else purchases.filter { !it.isReceived() }
-        val hiddenCount = purchases.size - visible.size
-        val mine = if (selectedPerson == "전체") visible else visible.filter { it.person == selectedPerson }
+        val includeReceived = statusFilter == "all" || statusFilter == "received"
+        val visible = if (includeReceived) purchases else purchases.filter { !it.isReceived() }
+        val hiddenCount = purchases.count { it.isReceived() }
+        val mineAll = if (selectedPerson == "전체") purchases else purchases.filter { it.person == selectedPerson }
+        val mine = if (includeReceived) mineAll else mineAll.filter { !it.isReceived() }
+        // 상단 합계·면세점카드는 구분 필터와 무관하게 사람 기준 전체를 보여준다
         val totalUsd = mine.sumOf { it.priceUsd }
         val totalKrw = mine.sumOf { if (it.priceKrw > 0) it.priceKrw else it.priceUsd * rate }
         findViewById<TextView>(R.id.personLabel).text =
@@ -454,16 +562,28 @@ class MainActivity : AppCompatActivity() {
             "  (" + perPerson + ") · 온라인 " + onlineCount + "건 · 오프라인 " + offlineCount + "건" +
             (if (depCount > 0) " · 출국장 " + depCount + "건" else "") +
             (if (arrCount > 0) " · 입국장 " + arrCount + "건" else "") +
-            if (!showReceived && hiddenCount > 0) " · 수령완료 " + hiddenCount + "건 숨김" else ""
+            if (!includeReceived && hiddenCount > 0) " · 수령완료 " + hiddenCount + "건 숨김" else ""
         findViewById<TextView>(R.id.totalUsd).text =
             "USD " + NumberFormat.getNumberInstance(Locale.US).format(totalUsd)
         findViewById<TextView>(R.id.totalKrw).text =
             "₩ " + NumberFormat.getNumberInstance(Locale.KOREA).format(totalKrw.toLong())
         findViewById<TextView>(R.id.rateText).text =
             "1 USD = " + NumberFormat.getNumberInstance(Locale.KOREA).format(rate.toLong()) + " KRW"
-        try {
-            findViewById<TextView>(R.id.syncStatus).text = AutoSync.statusText(this)
-        } catch (e: Exception) { }
+
+        // 다음 출국 D-day 요약
+        val upcoming = mine.filter { it.isPendingPickup() && it.pickupDate.isNotBlank() }
+            .mapNotNull { p -> p.daysUntilPickup()?.takeIf { it >= 0 }?.let { p to it } }
+            .minByOrNull { it.second }
+        findViewById<TextView>(R.id.ddaySummary).text = if (upcoming == null) {
+            "예정된 출국 없음"
+        } else {
+            val (p, d) = upcoming
+            val dText = if (d == 0L) "오늘 출국 D-DAY" else "다음 출국 D-$d"
+            val sameDay = mine.count { !it.isReceived() && it.pickupDate == p.pickupDate }
+            dText + " · " + p.pickupDate + (if (p.flightNo.isNotBlank()) " " + p.flightNo else "") +
+                " · " + sameDay + "건"
+        }
+        updateSyncUi()
 
         val cards = findViewById<LinearLayout>(R.id.storeCards)
         cards.removeAllViews()
@@ -474,7 +594,26 @@ class MainActivity : AppCompatActivity() {
                 card.findViewById<TextView>(R.id.cardStore).text = store
                 card.findViewById<TextView>(R.id.cardAmount).text =
                     "USD " + NumberFormat.getNumberInstance(Locale.US).format(items.sumOf { it.priceUsd })
+                val breakdown = items.groupBy { it.channel.ifBlank { "구분없음" } }
+                    .entries.sortedByDescending { it.value.size }
+                    .joinToString(" · ") { it.key + " " + it.value.size }
+                card.findViewById<TextView>(R.id.cardBreakdown).text = breakdown
                 card.findViewById<TextView>(R.id.cardCount).text = items.size.toString() + "건"
+                card.setOnClickListener {
+                    val ch = items.groupBy { it.channel }.maxByOrNull { it.value.size }?.key ?: ""
+                    channelFilter = if (channelFilter == ch) "" else ch
+                    bindingChips = true
+                    val chipId = when (channelFilter) {
+                        "온라인" -> R.id.chipChOnline
+                        "오프라인" -> R.id.chipChOffline
+                        "출국장" -> R.id.chipChDep
+                        "입국장" -> R.id.chipChArr
+                        else -> R.id.chipChAll
+                    }
+                    try { findViewById<ChipGroup>(R.id.channelGroup).check(chipId) } catch (e: Exception) { }
+                    bindingChips = false
+                    refresh()
+                }
                 cards.addView(card)
             }
 
@@ -483,15 +622,28 @@ class MainActivity : AppCompatActivity() {
         if (sortMode == 0) {
             sorted.groupBy { it.pickupDate.ifBlank { "수령일 미정" } }
                 .forEach { (date, items) ->
-                    rows.add(Row.Header(date + " · " + items.size + "건"))
+                    val d = try {
+                        if (date.isBlank()) null else java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(date))
+                    } catch (e: Exception) { null }
+                    val dText = when {
+                        d == null -> ""
+                        d == 0L -> "  ·  D-DAY"
+                        d > 0L -> "  ·  D-" + d
+                        else -> "  ·  출국 지남"
+                    }
+                    rows.add(Row.Header(date + dText + "  ·  " + items.size + "건"))
                     items.forEach { rows.add(Row.Item(it)) }
                 }
         } else {
             sorted.forEach { rows.add(Row.Item(it)) }
         }
         adapter.submit(rows)
-        findViewById<TextView>(R.id.emptyText).visibility =
-            if (sorted.isEmpty()) View.VISIBLE else View.GONE
+        val empty = findViewById<TextView>(R.id.emptyText)
+        empty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
+        empty.text = when {
+            purchases.isEmpty() -> "아직 등록된 면세품이 없습니다\n🔐 로그인 가져오기 또는 + 로 추가해 보세요"
+            else -> "조건에 맞는 면세품이 없습니다\n검색어나 필터를 바꿔 보세요"
+        }
     }
 
     private fun showEditDialog(existing: Purchase?) {
@@ -514,6 +666,7 @@ class MainActivity : AppCompatActivity() {
         val editStatus = view.findViewById<EditText>(R.id.editStatus)
         val editDepartureTime = view.findViewById<EditText>(R.id.editDepartureTime)
         val editImageUrl = view.findViewById<EditText>(R.id.editImageUrl)
+        val editVoucher = view.findViewById<EditText>(R.id.editVoucher)
         val channelOptions = listOf("구분 미정", "온라인", "오프라인", "출국장", "입국장")
         editChannel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, channelOptions)
 
@@ -536,6 +689,7 @@ class MainActivity : AppCompatActivity() {
             editStatus.setText(existing.status)
             editDepartureTime.setText(existing.departureTime)
             editImageUrl.setText(existing.imageUrl)
+            editVoucher.setText(existing.voucherNo)
         } else {
             editQty.setText("1")
             editPurchase.setText(LocalDate.now().toString())
@@ -571,6 +725,7 @@ class MainActivity : AppCompatActivity() {
                 p.status = editStatus.text.toString().trim()
                 p.departureTime = editDepartureTime.text.toString().trim()
                 p.imageUrl = editImageUrl.text.toString().trim()
+                p.voucherNo = editVoucher.text.toString().trim()
                 if (existing == null) { p.person = currentPerson(); purchases.add(p) }
                 saveAndRefresh()
             }
@@ -667,10 +822,13 @@ class MainActivity : AppCompatActivity() {
     private fun runManualSync() {
         if (AutoSync.isRunning()) {
             toast("이미 동기화 중입니다")
+            try { findViewById<SwipeRefreshLayout>(R.id.swipeRefresh).isRefreshing = false } catch (e: Exception) { }
             return
         }
         toast("저장된 로그인으로 면세점 확인 중...")
+        updateSyncUi()
         AutoSync.syncAll(this) {
+            try { findViewById<SwipeRefreshLayout>(R.id.swipeRefresh).isRefreshing = false } catch (e: Exception) { }
             purchases = PurchaseStore.load(this)
             PickupReminder.checkAndNotify(this, force = false)
             refresh()
@@ -679,6 +837,9 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("자동 동기화 결과")
                 .setMessage(report)
                 .setPositiveButton("확인", null)
+                .setNeutralButton("진단 로그 복사") { _, _ ->
+                    copyText("면세점 진단 로그", report + "\n\n" + AutoSync.lastDiag(this))
+                }
                 .show()
         }
         refresh()

@@ -1,0 +1,316 @@
+package com.dsa.test06
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ImportParserTest {
+
+    private fun shinshegaeOnlineBlock(): String = """
+===ITEM===
+NAMEHINT: [설화수] 자음생세럼 50ml
+ORDERMETA: 주문번호 2026122400001234 | 주문일 2026-12-20 | 출국일 2026-12-28 | 항공편 KE703 | 출국시간 10:15 | 인도장 인천공항 제1터미널 27번 게이트 | 신세계면세점
+설화수
+자음생세럼
+50ml
+${'$'}85.00
+정가 ${'$'}110.00
+₩115,000
+주문상태 주문완료
+===FULL===
+신세계면세점 마이페이지 주문/인도내역
+전체 주문완료 수령완료
+설화수 자음생세럼 50ml ${'$'}85.00
+""".trimIndent()
+
+    @Test
+    fun parseShinshegaeOnlineCardWithMeta() {
+        val items = ImportParser.parse(shinshegaeOnlineBlock(), "신세계면세점", "온라인", forceChannel = true)
+        assertEquals(1, items.size)
+        val p = items[0]
+        assertEquals("신세계면세점", p.store)
+        assertEquals("온라인", p.channel)
+        assertEquals("설화수", p.brand)
+        assertEquals("자음생세럼 50ml", p.name)
+        assertEquals("50ml", p.option)
+        assertEquals(85.0, p.priceUsd, 0.001)
+        assertEquals(110.0, p.listPriceUsd, 0.001)
+        assertEquals(115000.0, p.priceKrw, 0.001)
+        assertEquals("2026122400001234", p.orderNo)
+        assertEquals("2026-12-28", p.pickupDate)
+        assertEquals("2026-12-20", p.purchaseDate)
+        assertEquals("KE703", p.flightNo)
+        assertEquals("10:15", p.departureTime)
+        assertTrue(p.location.contains("인천공항"))
+        assertEquals("주문완료", p.status)
+        assertFalse(p.isReceived())
+        assertTrue(p.isPendingPickup())
+    }
+
+    @Test
+    fun orderMetaSuppliesOrderNumberDateLocationAndStatusWhenCardBodyLacksThem() {
+        val block = """
+===ITEM===
+NAMEHINT: 구찌 마몽 미니백
+ORDERMETA: 주문번호 2026122400099 | 교환권번호 8801234567 | 출국일 2026-12-29 | 인도장 명동점 인도데스크 | 신세계면세점
+구찌
+마몽 미니백
+수령대기
+===FULL===
+신세계면세점
+""".trimIndent()
+        val items = ImportParser.parse(block, "신세계면세점", "오프라인", forceChannel = true)
+        assertEquals(1, items.size)
+        val p = items[0]
+        assertEquals("오프라인", p.channel)
+        assertEquals("2026122400099", p.orderNo)
+        assertEquals("8801234567", p.voucherNo)
+        assertEquals("2026-12-29", p.pickupDate)
+        assertTrue(p.location.contains("명동점"))
+        assertEquals("수령대기", p.status)
+        assertFalse(p.isReceived())
+    }
+
+    @Test
+    fun offlinePriceLessCardCollectedOnlyWhenMetaExists() {
+        val withMeta = """
+===ITEM===
+NAMEHINT: 조말론 우드 세이지 앤 씨 솔트 코롱
+ORDERMETA: 주문번호 2026122400777 | 주문완료
+조말론 우드 세이지 앤 씨 솔트 코롱
+주문완료
+===FULL===
+""".trimIndent()
+        val withoutMeta = """
+===ITEM===
+NAMEHINT: 그냥 안내 문구 카드
+이벤트 참여 안내
+===FULL===
+""".trimIndent()
+        assertEquals(1, ImportParser.parse(withMeta, "신세계면세점", "오프라인", true).size)
+        assertEquals(0, ImportParser.parse(withoutMeta, "신세계면세점", "오프라인", true).size)
+    }
+
+    @Test
+    fun statusDetectionDoesNotMistakeFilterOrFaqTextForReceived() {
+        // 상단 상태 필터(전체/주문완료/수령완료)와 카드 배지(주문완료)
+        assertEquals("주문완료", ImportParser.detectStatus("전체 주문완료 수령완료\n자음생세럼\n주문완료"))
+        // 라벨 줄
+        assertEquals("수령완료", ImportParser.detectStatus("주문상태 수령완료"))
+        // 긴 안내 문장 속 "수령완료"보다 진행 상태 배지 우선
+        assertEquals("주문완료", ImportParser.detectStatus("출국 후 수령완료 처리됩니다\n주문완료"))
+        // 긴 FAQ 문장 속 상품 준비 중
+        assertEquals("상품준비중", ImportParser.detectStatus("주문 상태가 '상품 준비 중'으로 표시되고 있습니다. 정상적으로 수령할 수 있습니다."))
+        // 진행 상태들
+        assertEquals("인도장도착", ImportParser.detectStatus("인도장 도착"))
+        assertEquals("운송중", ImportParser.detectStatus("운송 중"))
+        assertEquals("수령대기", ImportParser.detectStatus("수령 대기"))
+        assertEquals("교환권발급", ImportParser.detectStatus("교환권발급"))
+        assertEquals("미수령", ImportParser.detectStatus("미수령"))
+        assertEquals("주문취소", ImportParser.detectStatus("주문취소"))
+        assertEquals("취소완료", ImportParser.detectStatus("취소 완료"))
+        assertEquals("상품준비중", ImportParser.detectStatus("상품 준비 중"))
+        assertEquals("교환권발급완료", ImportParser.detectStatus("교환권 발급 완료"))
+    }
+
+    @Test
+    fun receivedStatusClassification() {
+        assertEquals("수령완료", ImportParser.detectStatus("수령완료"))
+        assertEquals("인도완료", ImportParser.detectStatus("인도 완료"))
+        assertEquals("출국완료", ImportParser.detectStatus("출국완료"))
+        assertEquals("결제취소", ImportParser.detectStatus("결제취소"))
+    }
+
+    @Test
+    fun channelDetectionAndForcedTabChannel() {
+        assertEquals("온라인", ImportParser.detectChannel("온라인몰 주문"))
+        assertEquals("오프라인", ImportParser.detectChannel("오프라인 지점 구매"))
+        assertEquals("", ImportParser.detectChannel("온라인 / 오프라인 전체"))
+        assertEquals("출국장", ImportParser.detectChannel("아무 말", "출국장"))
+
+        val block = """
+===ITEM===
+NAMEHINT: [구찌] GG 마몽 카드홀더
+ORDERMETA: 주문번호 2026122400555 | 주문완료
+구찌 GG 마몽 카드홀더
+${'$'}210.00
+===FULL===
+""".trimIndent()
+        val online = ImportParser.parse(block, "신세계면세점", "온라인", forceChannel = true)[0]
+        val dep = ImportParser.parse(block, "신세계면세점", "출국장", forceChannel = true)[0]
+        val arr = ImportParser.parse(block, "신세계면세점", "입국장", forceChannel = true)[0]
+        assertEquals("온라인", online.channel)
+        assertEquals("출국장", dep.channel)
+        assertEquals("입국장", arr.channel)
+    }
+
+    @Test
+    fun junkServiceAndMyPickItemsAreFilteredOut() {
+        val junk = """
+===ITEM===
+NAMEHINT: SSGDF서비스 마이픽
+SSGDF서비스
+마이픽
+${'$'}1.00
+주문완료
+===FULL===
+SSGDF서비스 마이픽 ${'$'}1.00
+""".trimIndent()
+        assertTrue(ImportParser.parse(junk, "신세계면세점", "온라인", true).isEmpty())
+
+        val real = Purchase(name = "윤조에센스 90ml", brand = "설화수", priceUsd = 120.0)
+        assertFalse(ImportParser.isJunkItem(real))
+        assertTrue(ImportParser.isStoredJunk(Purchase(name = "SSGDF서비스 - 마이픽", priceUsd = 1.0)))
+        assertFalse(ImportParser.isStoredJunk(real))
+        // 화면 읽기 JS에도 배너·마이픽 제외 규칙이 들어 있어야 한다
+        val js = OrderTabs.readPageJs()
+        assertTrue(js.contains("마이픽"))
+        assertTrue(js.contains("출석체크"))
+    }
+
+    @Test
+    fun laterItemDoesNotInheritFirstOrdersOrderNumber() {
+        val text = """
+===ITEM===
+NAMEHINT: [설화수] 윤조에센스 90ml
+ORDERMETA: 주문번호 2026122400001111 | 주문완료
+설화수 윤조에센스
+${'$'}120.00
+===ITEM===
+NAMEHINT: [조말론] 잉글리쉬 페어 코롱 30ml
+조말론 잉글리쉬 페어 코롱
+${'$'}70.00
+===FULL===
+주문번호 2026122400001111
+""".trimIndent()
+        val items = ImportParser.parse(text, "신세계면세점", "온라인", forceChannel = true)
+        assertEquals(2, items.size)
+        assertEquals("2026122400001111", items[0].orderNo)
+        assertEquals("", items[1].orderNo)
+    }
+
+    @Test
+    fun purchaseDateIsNotMistakenForPickupDate() {
+        val block = """
+===ITEM===
+NAMEHINT: [설화수] 탄력크림
+ORDERMETA: 주문번호 2026122400002222 | 주문일 2026-12-01 | 주문완료
+설화수 탄력크림
+${'$'}60.00
+===FULL===
+주문일 2026-12-01
+""".trimIndent()
+        val p = ImportParser.parse(block, "신세계면세점", "온라인", true)[0]
+        assertEquals("2026-12-01", p.purchaseDate)
+        assertEquals("", p.pickupDate)
+    }
+
+    @Test
+    fun couponAndPointLinesAreNotUsedAsPrice() {
+        val block = """
+===ITEM===
+NAMEHINT: [설화수] 자음생크림
+ORDERMETA: 주문번호 2026122400003333 | 주문완료
+설화수 자음생크림
+${'$'}98.00
+쿠폰할인 -${'$'}5.00
+적립금 3,000원
+===FULL===
+""".trimIndent()
+        val p = ImportParser.parse(block, "신세계면세점", "온라인", true)[0]
+        assertEquals(98.0, p.priceUsd, 0.001)
+        assertEquals(0.0, p.priceKrw, 0.001)
+    }
+
+    @Test
+    fun plainTextOrderListIsParsed() {
+        val text = """
+신세계면세점
+[조말론] 잉글리쉬 페어 앤 프리지아 코롱 100ml
+${'$'}120.00
+${'$'}150.00
+₩160,000
+주문번호 2026122400011
+출국일 2026-12-30
+주문완료
+""".trimIndent()
+        val items = ImportParser.parse(text, "신세계면세점", "온라인")
+        assertEquals(1, items.size)
+        val p = items[0]
+        assertEquals("조말론", p.brand)
+        assertTrue(p.name.contains("잉글리쉬 페어"))
+        assertEquals(120.0, p.priceUsd, 0.001)
+        assertEquals(150.0, p.listPriceUsd, 0.001)
+        assertEquals("2026122400011", p.orderNo)
+        assertEquals("2026-12-30", p.pickupDate)
+        assertEquals("주문완료", p.status)
+    }
+
+    @Test
+    fun plainTextWithOnlyOneDollarServiceBannerReturnsEmpty() {
+        val text = "SSGDF서비스\n마이픽\n${'$'}1.00"
+        assertTrue(ImportParser.parse(text, "신세계면세점", "온라인").isEmpty())
+    }
+
+    @Test
+    fun voucherNumberVariants() {
+        val a = ImportParser.parse(
+            "===ITEM===\nNAMEHINT: 구찌 벨트\nORDERMETA: 교환권 번호: 1234-5678 | 주문완료\n구찌 벨트\n${'$'}45.00\n===FULL===\n",
+            "신세계면세점", "오프라인", true
+        )[0]
+        assertEquals("1234-5678", a.voucherNo)
+        val b = ImportParser.parse(
+            "===ITEM===\nNAMEHINT: 구찌 벨트\nORDERMETA: 인도번호 AB123456 | 주문완료\n구찌 벨트\n${'$'}45.00\n===FULL===\n",
+            "신세계면세점", "오프라인", true
+        )[0]
+        assertEquals("AB123456", b.voucherNo)
+    }
+
+    @Test
+    fun blockWithoutNameHintStillFindsProductNameFromBody() {
+        val block = """
+===ITEM===
+ORDERMETA: 주문번호 2026122400444 | 출국일 2026-12-27 | 주문완료
+[헤라] 블랙 쿠션 파운데이션
+${'$'}52.00
+${'$'}65.00
+===FULL===
+""".trimIndent()
+        val items = ImportParser.parse(block, "신세계면세점", "온라인", true)
+        assertEquals(1, items.size)
+        val p = items[0]
+        assertEquals("헤라", p.brand)
+        assertTrue(p.name.contains("블랙 쿠션"))
+        assertEquals(52.0, p.priceUsd, 0.001)
+        assertEquals(65.0, p.listPriceUsd, 0.001)
+        assertEquals("2026122400444", p.orderNo)
+    }
+
+    @Test
+    fun priceAndUnitPriceAreSplitIntoSaleAndListPrice() {
+        val block = """
+===ITEM===
+NAMEHINT: [설화수] 윤조에센스 90ml
+ORDERMETA: 주문번호 2026122400222 | 주문완료
+설화수 윤조에센스 90ml
+정가 ${'$'}158
+할인가 ${'$'}107.44
+80,292원
+===FULL===
+""".trimIndent()
+        val p = ImportParser.parse(block, "신세계면세점", "온라인", true)[0]
+        assertEquals(107.44, p.priceUsd, 0.01)
+        assertEquals(158.0, p.listPriceUsd, 0.01)
+        assertEquals(80292.0, p.priceKrw, 0.01)
+    }
+
+    @Test
+    fun locationPrefixIsCleaned() {
+        val p = ImportParser.parse(
+            "===ITEM===\nNAMEHINT: 코치 크로스백\nORDERMETA: 주문번호 2026122400888 | 인도장 위치 인천공항 T2 25번 게이트 | 주문완료\n코치 크로스백\n${'$'}65.00\n===FULL===\n",
+            "신세계면세점", "출국장", true
+        )[0]
+        assertTrue(p.location.startsWith("인천공항"))
+    }
+}

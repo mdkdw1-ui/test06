@@ -58,6 +58,7 @@ class StoreLoginActivity : AppCompatActivity() {
 
     // 주문내역으로 가는 링크 후보 (앞쪽일수록 우선)
     private val orderLinkTexts = listOf(
+        "주문/인도내역", "주문·인도내역", "주문인도내역", "인도내역",
         "주문내역", "주문·취소내역", "주문/취소내역", "주문취소내역",
         "구매내역", "쇼핑내역", "주문조회", "주문/배송조회", "교환권 조회", "교환권"
     )
@@ -182,7 +183,7 @@ class StoreLoginActivity : AppCompatActivity() {
             return
         }
 
-        val orderWords = listOf("주문내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
+        val orderWords = listOf("주문내역", "주문/인도내역", "인도내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
         val hasOrderWord = orderWords.any { text.contains(it) }
         val urlLooksOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
             .any { lowerUrl.contains(it) }
@@ -373,12 +374,18 @@ class StoreLoginActivity : AppCompatActivity() {
                         handler.postDelayed({ if (!isFinishing) clickCurrentTab() }, 2800)
                     } else {
                         clickStage = 0
-                        scrollStep(collectAuto, 0)
+                        AjaxWaiter.wait(webView, handler, maxMs = 2600, initialDelayMs = 500) {
+                            if (!isFinishing) scrollStep(collectAuto, 0)
+                        }
                     }
                 }, if (direct) 3500 else 2200)
             } else if (clickStage == 1) {
                 clickStage = 0
-                handler.postDelayed({ if (!isFinishing) scrollStep(collectAuto, 0) }, 800)
+                handler.postDelayed({
+                    if (!isFinishing) AjaxWaiter.wait(webView, handler, maxMs = 2200, initialDelayMs = 400) {
+                        if (!isFinishing) scrollStep(collectAuto, 0)
+                    }
+                }, 800)
             } else if (tabRetry < 1) {
                 tabRetry++
                 handler.postDelayed({ clickCurrentTab() }, 1800)
@@ -392,6 +399,9 @@ class StoreLoginActivity : AppCompatActivity() {
     private fun finishCollect() {
         collecting = false
         extracting = false
+        val diagText = (if (tabCountText().isNotBlank()) tabCountText() + "\n" else "") +
+            diag.joinToString("\n")
+        AutoSync.saveDiag(this, "[" + storeName + "] " + diagText)
         if (collectedItems.isEmpty()) {
             if (collectAuto && autoExtractRetries < 2) {
                 autoExtractRetries++
@@ -405,11 +415,20 @@ class StoreLoginActivity : AppCompatActivity() {
                     .setMessage("온라인·오프라인 주문내역에서 구매 내역을 찾지 못했습니다. " +
                         tabCountText() + "\n진단: " + diag.joinToString(" / ") +
                         "\n로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
+                    .setNeutralButton("진단 로그 복사") { _, _ -> copyDiag(diagText) }
                     .setPositiveButton("확인", null).show()
             }
             return
         }
         showSelect(collectedItems.toList())
+    }
+
+    private fun copyDiag(text: String) {
+        try {
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("면세점 진단 로그", text))
+            Toast.makeText(this, "진단 로그를 복사했습니다", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { }
     }
 
     private fun scrollStep(auto: Boolean, step: Int) {
