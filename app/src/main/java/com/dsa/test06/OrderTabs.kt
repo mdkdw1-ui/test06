@@ -234,7 +234,11 @@ for(var i=0;i<all.length&&cards.length<250;i++){
   var meta='',p=e.parentElement;
   for(var d=0;d<4&&p;d++){var pt=etext(p);if(pt.length>2800)break;
     if(mr.test(pt)){var ml=pt.split('\n').map(cl).filter(function(x){
-      return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료|주문\s*취소|인도\s*준비|교환권/.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
+      // 상태 필터 줄(전체·주문완료·수령완료…)은 이 주문의 상태가 아니다
+      var sw=(x.replace(/\s+/g,'').match(/수령완료|인도완료|교환완료|취소완료|주문취소|주문완료|결제완료|상품준비/g)||[]);
+      if(sw.length>=2)return false;
+      if(/전체|조회|필터|상태별/.test(x)&&sw.length)return false;
+      return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료|주문\s*취소|인도\s*준비|교환권|주문\s*완료|결제\s*완료/.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
     }).slice(0,10);if(ml.length){meta=ml.join(' | ');break;}}p=p.parentElement;}
   cards.push({name:nm,img:isrc,meta:meta,text:rt.slice(0,1700),hi:!!img});
 }

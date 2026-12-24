@@ -27,6 +27,53 @@ object ImportParser {
         "주문완료", "결제완료", "상품준비중", "상품준비", "인도준비",
         "배송중", "교환권발급", "미인도"
     )
+    private val receivedWords = statusWords.take(10)
+    private val activeWords = listOf(
+        "주문완료", "결제완료", "상품준비중", "상품준비", "인도준비", "배송중", "교환권발급", "미인도"
+    )
+
+    /**
+     * 상태 판정. 주문내역 화면 위쪽 상태 필터(전체·주문완료·수령완료…)나
+     * 안내 문구에 적힌 "수령완료"를 이 주문의 상태로 오인하면 주문완료 건이
+     * 수령완료로 숨겨진다. 그래서 한 줄에 상태 단어가 여럿 있거나 필터·조회
+     * 문맥인 줄은 버리고, 상태 라벨 줄과 짧은 상태 줄만 본다.
+     */
+    fun detectStatus(text: String): String {
+        val lines = text.split('\n', '|').map { it.trim() }.filter { it.isNotBlank() }
+        fun compact(s: String) = s.replace(" ", "")
+        fun wordsIn(line: String): List<String> {
+            val c = compact(line)
+            return statusWords.filter { c.contains(it) }
+        }
+        fun isFilterLine(line: String): Boolean {
+            val c = compact(line)
+            if (wordsIn(line).size >= 2) return true
+            return listOf("전체", "조회", "필터", "상태별", "주문상태별", "기간", "개월")
+                .any { c.contains(it) } && wordsIn(line).isNotEmpty()
+        }
+        val usable = lines.filterNot { isFilterLine(it) }
+        // 1) "주문상태 수령완료" 같은 라벨 줄이 가장 확실하다
+        for (line in usable) {
+            val c = compact(line)
+            if (c.contains("상태")) {
+                val w = wordsIn(line).firstOrNull()
+                if (w != null) return w
+            }
+        }
+        // 2) 상태 단어만 있는 짧은 줄 (카드 배지)
+        val badge = usable.filter { compact(it).length <= 12 }
+            .flatMap { wordsIn(it) }
+        if (badge.isNotEmpty()) {
+            // 배지에 주문완료와 수령완료가 따로 있으면 실제 완료를 우선한다
+            return receivedWords.firstOrNull { it in badge }
+                ?: activeWords.firstOrNull { it in badge } ?: badge.first()
+        }
+        // 3) 긴 줄 속 상태는 주문완료 같은 진행 상태를 먼저 본다.
+        //    안내 문장 속 "수령완료 시…" 같은 표현에 끌려가지 않게 하기 위함이다.
+        val inLong = usable.flatMap { wordsIn(it) }
+        return activeWords.firstOrNull { it in inLong }
+            ?: receivedWords.firstOrNull { it in inLong } ?: ""
+    }
     private val buttonWords = listOf(
         "상세보기", "주문상세", "교환권", "취소신청", "조회", "장바구니", "바로구매",
         "리뷰", "배송조회", "더보기", "펼치기", "닫기", "이전", "다음", "목록"
@@ -188,7 +235,7 @@ object ImportParser {
                 ?: ctx.purchaseDate,
             flightNo = flightRe.find(body)?.groupValues?.get(1) ?: ctx.flight,
             location = findLocation(body).ifBlank { ctx.location },
-            status = statusWords.firstOrNull { (body + " " + orderMeta).replace(" ", "").contains(it) } ?: "",
+            status = detectStatus(body + "\n" + orderMeta),
             departureTime = findDepartureTime(body).ifBlank { ctx.departureTime },
             imageUrl = cleanImageUrl(hintImg)
         )
@@ -249,7 +296,7 @@ object ImportParser {
                     ?: ctx.purchaseDate,
                 flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
                 location = findLocation(windowText).ifBlank { ctx.location },
-                status = statusWords.firstOrNull { windowText.replace(" ", "").contains(it) } ?: "",
+                status = detectStatus(windowText),
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime }
             ))
             if (items.size >= 50) break
@@ -306,7 +353,7 @@ object ImportParser {
                 purchaseDate = labeledDate(windowText, listOf("주문일", "구매일", "결제일")) ?: ctx.purchaseDate,
                 flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
                 location = findLocation(windowText).ifBlank { ctx.location },
-                status = statusWords.firstOrNull { windowText.replace(" ", "").contains(it) } ?: "",
+                status = detectStatus(windowText),
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime }
             ))
             if (items.size >= 50) break

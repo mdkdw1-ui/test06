@@ -593,7 +593,11 @@ object AutoSync {
                     ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
                         (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank() &&
                             (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo)))
-            }
+            } ?: existing.firstOrNull { e ->
+                // 같은 주문번호가 다른 사람으로 저장돼 있으면 이 계정 주인으로 옮긴다
+                e.store == it.store && e.orderNo.isNotBlank() &&
+                    e.orderNo == it.orderNo && e.name == it.name
+            }?.also { if (it.person != personName) { it.person = personName; updated++ } }
             if (match == null) {
                 if (it.isReceived()) continue
                 it.person = personName

@@ -445,10 +445,10 @@ class MainActivity : AppCompatActivity() {
         val perPerson = profiles.joinToString(" · ") { n ->
             n + " $" + NumberFormat.getNumberInstance(Locale.US).format(visible.filter { it.person == n }.sumOf { it.priceUsd })
         }
-        val onlineCount = visible.count { it.channel == "온라인" }
-        val offlineCount = visible.count { it.channel == "오프라인" }
-        val depCount = visible.count { it.channel == "출국장" }
-        val arrCount = visible.count { it.channel == "입국장" }
+        val onlineCount = mine.count { it.channel == "온라인" }
+        val offlineCount = mine.count { it.channel == "오프라인" }
+        val depCount = mine.count { it.channel == "출국장" }
+        val arrCount = mine.count { it.channel == "입국장" }
         findViewById<TextView>(R.id.allTotal).text =
             "전체 합계 USD " + NumberFormat.getNumberInstance(Locale.US).format(allUsd) +
             "  (" + perPerson + ") · 온라인 " + onlineCount + "건 · 오프라인 " + offlineCount + "건" +
