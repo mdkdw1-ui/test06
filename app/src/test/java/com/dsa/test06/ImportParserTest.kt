@@ -344,6 +344,48 @@ $krw
         "전체 주문완료 상품준비중 상품이동중 인도장도착 인도완료 상품미인도 미인도반입 " +
             "취소접수 취소처리중 취소완료 주문취소 결제실패"
 
+    // 2026-12-25 03:00 KST 실측 신세계면세점 오프라인 지점(initMyOffOrderList) 주문 카드 HTML.
+    // (인도완료·취소완료 카드도 같은 li.frmSel 구조에 상태·값만 다르다)
+    private val ssgOffHtmlSample = """
+<li class="frmSel frmSmall">
+  <div class="con"><div class="info">
+    <div class="checkBoxArea">
+      <input type="checkbox" data-bill_no="0526122216700002" name="checkprod" id="202702151605MU268052612221670002">
+      <label for="202702151605MU268052612221670002">선택</label>
+    </div>
+    <em class="date">2026.12.22</em>
+    <span class="prodFlag"><span class="flag branch branch1">명동점</span></span>
+    <strong class="name">알로에99%촉촉수딩젤2</strong>
+    <ul class="stateList">
+      <li><strong class="tit">교환권번호</strong><span class="dateInfo" role="text">0526122216700002</span></li>
+      <li><strong class="tit">출국정보</strong><span class="dateInfo" role="text">
+        <b aria-label="출국일">2027.02.15 </b><b aria-label="출국시간">16:05</b><b aria-label="편명">MU268</b>
+      </span></li>
+      <li><strong class="tit">주문상태</strong><span class="state state_B">주문완료</span></li>
+    </ul>
+    <div class="priceArea"><div class="priceDetaileArea">
+      <em class="dollar" aria-label="USD">${'$'}2</em><em class="won" aria-label="KRW" role="text">2,681<b>원</b></em>
+    </div></div>
+  </div></div>
+</li>
+""".trimIndent()
+
+    @Test
+    fun readPageJsSelectorsCoverRealOfflineCardHtml() {
+        val js = OrderTabs.readPageJs()
+        // 실측 HTML의 카드 컨테이너·필드 클래스가 readPageJs 셀렉터에 그대로 들어 있어야 한다
+        listOf("li.frmSel", "strong.name", "em.date", ".prodFlag .flag.branch",
+            ".stateList", "strong.tit", ".dateInfo", "b[aria-label]", "출국일", "출국시간", "편명",
+            "span.state", ".stateList .state", "em.dollar", "em.won", "data-bill_no").forEach {
+            assertTrue("실측 HTML 필드 '$it' 가 readPageJs 셀렉터에 없음", js.contains(it))
+        }
+        listOf("frmSel", "data-bill_no", "em class=\"date\"", "flag branch", "strong class=\"name\"",
+            "stateList", "dateInfo", "aria-label=\"출국일\"", "aria-label=\"출국시간\"", "aria-label=\"편명\"",
+            "state state_B", "priceArea", "em class=\"dollar\"", "em class=\"won\"").forEach {
+            assertTrue("실측 HTML 샘플에 '$it' 없음", ssgOffHtmlSample.contains(it))
+        }
+    }
+
     @Test
     fun shinsegaeOfflineFiveCardsFromRealDomAreParsed() {
         // 실측 12건 중 5건: 알로에99%촉촉수딩젤2 주문완료 3건(교환권번호·구매일만 다름)
