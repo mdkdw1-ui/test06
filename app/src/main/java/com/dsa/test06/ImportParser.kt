@@ -26,12 +26,17 @@ object ImportParser {
     // "인도장 도착"·"운송중"·"상품준비중"은 아직 받지 않은 진행 상태다.
     private val receivedWords = listOf(
         "수령완료", "인도완료", "교환완료", "출국완료", "결제취소", "환불완료", "취소완료",
-        "주문취소", "구매취소", "반품완료", "배송완료"
+        "주문취소", "구매취소", "반품완료", "배송완료",
+        // 신세계 주문상태: 취소접수·취소처리중·결제실패는 더 이상 챙길 주문이 아니다
+        "취소접수", "취소처리중", "결제실패"
     )
     private val activeWords = listOf(
         "주문완료", "결제완료", "상품준비중", "상품준비", "인도준비", "배송중", "운송중",
         "인도장도착", "교환권발급완료", "교환권발급", "수령대기", "수령예정", "인도대기", "인도예정",
-        "주문접수", "결제대기", "출국대기", "미인도", "미수령"
+        "주문접수", "결제대기", "출국대기",
+        // 신세계 주문상태: 상품이동중·상품미인도·미인도반입은 아직 받지 않은 주의/진행 상태
+        // ("미인도"가 "상품미인도"를 품으므로 더 긴 단어를 먼저 둔다)
+        "상품이동중", "상품미인도", "미인도반입", "미인도", "미수령"
     )
     private val statusWords = receivedWords + activeWords
 
@@ -144,7 +149,7 @@ object ImportParser {
     fun detectChannel(text: String, hint: String = ""): String {
         val offline = listOf("오프라인", "매장구매", "매장 구매", "시내점", "공항점", "현장구매", "현장 구매", "오프라인주문")
         val online = listOf("온라인", "인터넷면세점", "온라인주문", "모바일주문", "웹주문", "온라인몰")
-        if (hint == "출국장" || hint == "입국장") return hint
+        if (hint == "출국장" || hint == "입국장" || hint == "오프라인 입국장") return hint
         val hasOff = offline.any { text.contains(it) }
         val hasOn = online.any { text.contains(it) }
         // 탭 라벨이 함께 적힌 글에서는 어느 쪽인지 단정하지 않고 힌트를 따른다
@@ -404,7 +409,7 @@ object ImportParser {
      */
     private fun blockChannel(body: String, ctx: Context): String {
         if (!ctx.forceChannel) return detectChannel(body, ctx.channel)
-        if (ctx.channel == "출국장" || ctx.channel == "입국장") return ctx.channel
+        if (ctx.channel == "출국장" || ctx.channel == "입국장" || ctx.channel == "오프라인 입국장") return ctx.channel
         if (ctx.channel == "온라인" && body.contains("오프라인")) return "오프라인"
         if (ctx.channel == "오프라인" && body.contains("온라인") &&
             !body.contains("오프라인")) return "온라인"

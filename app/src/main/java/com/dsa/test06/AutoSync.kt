@@ -253,9 +253,13 @@ object AutoSync {
         val tabCounts = mutableMapOf<String, Int>()
         val diag = mutableListOf<String>()
         var tabRetry = 0
+        // 신세계 4개 URL 직접 순회 상태
+        val pageQueue = ArrayDeque<OrderTabs.PageSpec>()
+        var pageSpec: OrderTabs.PageSpec? = null
+        var pageGen = 0
+        var awaitingPage = false
         fun tabCountText(): String =
-            if (!tabsFound) "" else OrderTabs.channels.filter { tabCounts.containsKey(it) }
-                .joinToString(" · ") { it + " " + (tabCounts[it] ?: 0) + "건" }
+            if (!tabsFound) "" else tabCounts.entries.joinToString(" · ") { it.key + " " + it.value + "건" }
         lateinit var web: WebView
 
         var timeoutRunnable: Runnable? = null
@@ -269,6 +273,7 @@ object AutoSync {
                 PersonSessions.capture(context, profile.id, store, curUrl)
                 if (result == "ok") saveOrderUrl(context, profile.id, store, curUrl)
             } catch (e: Exception) { }
+            awaitingPage = false
             try { web.stopLoading(); web.destroy() } catch (e: Exception) { }
             done(result, a, u, note)
         }
@@ -398,6 +403,89 @@ object AutoSync {
             }
         }
 
+        // ---- 신세계면세점: 4개 URL(온라인몰/오프라인 지점 × 출국장/입국장)을 직접 순회 ----
+        lateinit var nextPageFn: () -> Unit
+        lateinit var onPageReady: (Int) -> Unit
+        nextPageFn = {
+            if (!finished) {
+                if (pageQueue.isEmpty()) {
+                    currentTab = ""
+                    finishCollect()
+                } else {
+                    val spec = pageQueue.removeFirst()
+                    pageSpec = spec
+                    currentTab = spec.id
+                    tabRetry = 0
+                    val gen = ++pageGen
+                    val cur = web.url ?: ""
+                    val path = spec.url.substringAfter("ssgdfs.com")
+                    if (cur.contains(path)) {
+                        // 이미 이 주소의 화면이면 다시 불러오지 않고 바로 읽는다
+                        handler.postDelayed({ if (gen == pageGen && !finished) onPageReady(gen) }, 700)
+                    } else {
+                        awaitingPage = true
+                        web.loadUrl(spec.url)
+                        // onPageFinished가 오지 않는 경우를 대비한 안전장치
+                        handler.postDelayed({
+                            if (awaitingPage && gen == pageGen && !finished) {
+                                awaitingPage = false
+                                onPageReady(gen)
+                            }
+                        }, 6500)
+                    }
+                }
+            }
+        }
+        onPageReady = { gen ->
+            if (!finished && gen == pageGen) {
+                val cur = web.url ?: ""
+                if (cur.contains("login", true) || cur.contains("signin", true)) {
+                    loginSeen++
+                    finish("expired", note = "로그인 화면 감지")
+                } else {
+                    handler.postDelayed({
+                        if (!finished && gen == pageGen) {
+                            web.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+                                val pobj = try {
+                                    val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                                    JSONObject(s)
+                                } catch (e: Exception) { JSONObject() }
+                                val clicked = pobj.optString("clicked")
+                                diag.add((pageSpec?.id ?: "") + " 기간확장(" + clicked.ifBlank { "없음" } + ")")
+                            }
+                            // 6개월 라디오 클릭/해시 변경 뒤 AJAX 목록이 그려질 때까지 기다렸다가 읽는다
+                            handler.postDelayed({
+                                if (!finished && gen == pageGen) {
+                                    AjaxWaiter.wait(web, handler, maxMs = 3200, initialDelayMs = 700) {
+                                        if (!finished && gen == pageGen) {
+                                            scrollStep(web, 0) {
+                                                if (!finished && gen == pageGen) {
+                                                    readPage(web, store, currentTab) { items, pageDiag ->
+                                                        if (!finished && gen == pageGen) {
+                                                            if (pageDiag.isNotBlank()) diag.add(pageDiag)
+                                                            if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
+                                                            OrderTabs.mergeCollected(collectedItems, items)
+                                                            if (items.isEmpty() && tabRetry < 1) {
+                                                                tabRetry++
+                                                                diag.add(currentTab + " 0건이라 재시도")
+                                                                handler.postDelayed({ if (!finished) onPageReady(gen) }, 1200)
+                                                            } else {
+                                                                nextPageFn()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }, 1400)
+                        }
+                    }, 600)
+                }
+            }
+        }
+
         fun extract() {
             if (extracting || finished) return
             extracting = true
@@ -406,6 +494,16 @@ object AutoSync {
             tabsFound = false
             tabCounts.clear()
             diag.clear()
+            pageQueue.clear()
+            pageSpec = null
+            if (store == "신세계면세점") {
+                // 탭 클릭에 기대지 않고 실측한 4개 URL을 순서대로 직접 읽는다
+                pageQueue.addAll(OrderTabs.shinsegaePages)
+                tabsFound = true
+                diag.add("신세계 4개 URL 직접 순회")
+                nextPageFn()
+                return
+            }
             // 기간을 전체로 넓힌 뒤 화면에 실제로 있는 탭만 골라 읽는다
             // (신세계: 온라인몰/출국장/입국장/오프라인 지점, 기본 기간 3개월)
             web.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
@@ -489,7 +587,7 @@ object AutoSync {
                     (urlOrder && hasOrder)
                 if (!loggedIn || navCount >= 4) return@evaluateJavascript
                 // 신세계는 주문내역 주소로 바로 이동한다 (마이페이지 첫 화면 메뉴 구조에 기대지 않음)
-                if (store == "신세계면세점" && !cur.contains("initMyOrderList") && !lower.contains("login")) {
+                if (store == "신세계면세점" && !OrderTabs.isShinsegaeOrderUrl(cur) && !lower.contains("login")) {
                     navCount++; lastNav = "https://www.ssgdfs.com/kr/mypage/initMyOrderList"
                     web.loadUrl(lastNav); return@evaluateJavascript
                 }
@@ -522,6 +620,11 @@ object AutoSync {
                 if (!u.isNullOrBlank()) lastSeenUrl = u
                 CookieManager.getInstance().flush()
                 PersonSessions.capture(context, profile.id, store, u)
+                if (awaitingPage) {
+                    awaitingPage = false
+                    val gen = pageGen
+                    handler.postDelayed({ if (gen == pageGen && !finished) onPageReady(gen) }, 500)
+                }
                 handler.postDelayed({ probe() }, 900)
                 handler.postDelayed({ probe() }, 2600)
             }
@@ -612,11 +715,14 @@ object AutoSync {
                 }
             }
             sb.append("===FULL===\n").append(json.optString("text"))
+            val chHint = if (tab.isNotBlank()) OrderTabs.channelOf(tab) else ""
             val items = if (tab.isNotBlank()) ImportParser.parse(
-                sb.toString(), store, channelHint = OrderTabs.channelOf(tab), forceChannel = true
+                sb.toString(), store, channelHint = chHint, forceChannel = true
             ) else ImportParser.parse(sb.toString(), store, channelHint = "온라인")
-            if (tab == "출국장" || tab == "입국장") {
-                items.forEach { if (it.location.isBlank()) it.location = tab }
+            if (chHint == "출국장" || chHint == "입국장" || chHint == "오프라인 입국장") {
+                items.forEach {
+                    if (it.location.isBlank()) it.location = if (chHint == "오프라인 입국장") "입국장" else chHint
+                }
             }
             val pageUrl = json.optString("url").substringAfter("://").take(60)
             val pageDiag = (if (tab.isBlank()) "단일화면" else tab) +

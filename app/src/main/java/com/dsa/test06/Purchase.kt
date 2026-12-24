@@ -35,11 +35,14 @@ data class Purchase(
             st.contains("수령예정") || st.contains("수령대기") ||
             st.contains("인도예정") || st.contains("인도대기") || st.contains("인도준비") ||
             st.contains("인도장도착") || st.contains("운송중") || st.contains("배송중") ||
-            st.contains("상품준비") || st.contains("주문완료") || st.contains("결제완료")) return false
+            st.contains("상품준비") || st.contains("상품이동중") || st.contains("주문완료") || st.contains("결제완료")) return false
         return st.contains("수령완료") || st.contains("인도완료") || st.contains("교환완료") ||
             st.contains("배송완료") || st.contains("출국완료") ||
             st.contains("취소완료") || st.contains("주문취소") || st.contains("구매취소") || st.contains("반품완료") ||
-            st.contains("결제취소") || st.contains("환불완료") || st == "수령" || st == "인도"
+            st.contains("결제취소") || st.contains("환불완료") ||
+            // 신세계 주문상태: 취소접수·취소처리중·결제실패는 끝난 주문으로 숨긴다
+            st.contains("취소접수") || st.contains("취소처리중") || st.contains("결제실패") ||
+            st == "수령" || st == "인도"
     }
 
     /** 취소·환불된 주문인지 (수령완료와 색을 다르게 보여주기 위함). */

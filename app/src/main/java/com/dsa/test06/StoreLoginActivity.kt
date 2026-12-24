@@ -51,10 +51,14 @@ class StoreLoginActivity : AppCompatActivity() {
     private val diag = mutableListOf<String>()
     private var tabRetry = 0
     private var pendingManualExtract = false
+    // 신세계 4개 URL 직접 순회 상태
+    private val pageQueue = ArrayDeque<OrderTabs.PageSpec>()
+    private var pageSpec: OrderTabs.PageSpec? = null
+    private var pageGen = 0
+    private var awaitingPage = false
 
     private fun tabCountText(): String =
-        if (!tabsFound) "" else OrderTabs.channels.filter { tabCounts.containsKey(it) }
-            .joinToString(" · ") { it + " " + (tabCounts[it] ?: 0) + "건" }
+        if (!tabsFound) "" else tabCounts.entries.joinToString(" · ") { it.key + " " + it.value + "건" }
 
     // 주문내역으로 가는 링크 후보 (앞쪽일수록 우선)
     private val orderLinkTexts = listOf(
@@ -93,6 +97,11 @@ class StoreLoginActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
                 PersonSessions.capture(this@StoreLoginActivity, personId, storeName, url)
+                if (awaitingPage && !isFinishing) {
+                    awaitingPage = false
+                    val gen = pageGen
+                    handler.postDelayed({ if (gen == pageGen && !isFinishing) onPageReady(gen) }, 500)
+                }
                 // SPA는 늦게 그려지므로 두 번 확인한다
                 scheduleCheck(900)
                 scheduleCheck(2800)
@@ -211,7 +220,7 @@ class StoreLoginActivity : AppCompatActivity() {
         if (!loggedIn) return
 
         // 로그인 완료: 주문내역 링크로 자동 이동 (없으면 마이페이지 링크)
-        if (storeName == "신세계면세점" && !url.contains("initMyOrderList") && lastAutoNavUrl != "https://www.ssgdfs.com/kr/mypage/initMyOrderList") {
+        if (storeName == "신세계면세점" && !OrderTabs.isShinsegaeOrderUrl(url) && lastAutoNavUrl != "https://www.ssgdfs.com/kr/mypage/initMyOrderList") {
             autoNavCount++; lastAutoNavUrl = "https://www.ssgdfs.com/kr/mypage/initMyOrderList"; webView.loadUrl(lastAutoNavUrl); return
         }
         if (autoNavCount >= 4) {
@@ -275,7 +284,7 @@ class StoreLoginActivity : AppCompatActivity() {
         if (extracting || collecting || dialogShowing) return
         // 신세계는 주문내역 주소로 직접 가서 읽는다 (다른 화면에서 눌러도 됨)
         val curUrl = webView.url ?: ""
-        if (storeName == "신세계면세점" && !curUrl.contains("initMyOrderList") &&
+        if (storeName == "신세계면세점" && !OrderTabs.isShinsegaeOrderUrl(curUrl) &&
             !curUrl.contains("login", true)) {
             pendingManualExtract = !auto
             setGuide("신세계 주문내역 화면으로 이동해 읽어오겠습니다...")
@@ -291,8 +300,19 @@ class StoreLoginActivity : AppCompatActivity() {
         tabsFound = false
         tabCounts.clear()
         diag.clear()
+        pageQueue.clear()
+        pageSpec = null
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
+        if (storeName == "신세계면세점") {
+            // 탭 클릭에 기대지 않고 실측한 4개 URL을 순서대로 직접 읽는다
+            // (온라인몰 출국장/입국장, 오프라인 지점 출국장/입국장)
+            pageQueue.addAll(OrderTabs.shinsegaePages)
+            tabsFound = true
+            diag.add("신세계 4개 URL 직접 순회")
+            nextPage()
+            return
+        }
         // 기간을 전체로 넓힌 뒤 화면에 실제로 있는 탭만 골라 읽는다
         webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
             val pobj = try {
@@ -320,6 +340,67 @@ class StoreLoginActivity : AppCompatActivity() {
                 nextTab()
             }
         }, 3500)
+    }
+
+    /** 신세계 4개 URL 중 다음 주소를 불러온다 */
+    private fun nextPage() {
+        if (isFinishing) { collecting = false; extracting = false; return }
+        if (pageQueue.isEmpty()) {
+            currentTab = ""
+            finishCollect()
+            return
+        }
+        val spec = pageQueue.removeFirst()
+        pageSpec = spec
+        currentTab = spec.id
+        tabRetry = 0
+        val gen = ++pageGen
+        val cur = webView.url ?: ""
+        val path = spec.url.substringAfter("ssgdfs.com")
+        if (cur.contains(path)) {
+            // 이미 이 주소의 화면이면 다시 불러오지 않고 바로 읽는다
+            handler.postDelayed({ if (gen == pageGen && !isFinishing) onPageReady(gen) }, 700)
+        } else {
+            awaitingPage = true
+            webView.loadUrl(spec.url)
+            // onPageFinished가 오지 않는 경우를 대비한 안전장치
+            handler.postDelayed({
+                if (awaitingPage && gen == pageGen && !isFinishing) {
+                    awaitingPage = false
+                    onPageReady(gen)
+                }
+            }, 6500)
+        }
+    }
+
+    private fun onPageReady(gen: Int) {
+        if (isFinishing || gen != pageGen) return
+        val cur = webView.url ?: ""
+        if (cur.contains("login", true) || cur.contains("signin", true)) {
+            collecting = false; extracting = false; awaitingPage = false
+            autoExtractedUrls.clear()
+            setGuide("로그인이 만료되었습니다. 다시 로그인하면 주문내역을 자동으로 읽어옵니다.")
+            return
+        }
+        handler.postDelayed({
+            if (isFinishing || gen != pageGen) return@postDelayed
+            setGuide((pageSpec?.id ?: "") + " 주문내역 확인 중...")
+            webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+                val pobj = try {
+                    val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                    JSONObject(s)
+                } catch (e: Exception) { JSONObject() }
+                val clicked = pobj.optString("clicked")
+                diag.add((pageSpec?.id ?: "") + " 기간확장(" + clicked.ifBlank { "없음" } + ")")
+            }
+            // 6개월 라디오 클릭/해시 변경 뒤 AJAX 목록이 그려질 때까지 기다렸다가 읽는다
+            handler.postDelayed({
+                if (isFinishing || gen != pageGen) return@postDelayed
+                AjaxWaiter.wait(webView, handler, maxMs = 3200, initialDelayMs = 700) {
+                    if (!isFinishing && gen == pageGen) scrollStep(collectAuto, 0)
+                }
+            }, 1400)
+        }, 600)
     }
 
     private fun nextTab() {
@@ -399,6 +480,8 @@ class StoreLoginActivity : AppCompatActivity() {
     private fun finishCollect() {
         collecting = false
         extracting = false
+        awaitingPage = false
+        pageSpec = null
         val diagText = (if (tabCountText().isNotBlank()) tabCountText() + "\n" else "") +
             diag.joinToString("\n")
         AutoSync.saveDiag(this, "[" + storeName + "] " + diagText)
@@ -506,14 +589,17 @@ class StoreLoginActivity : AppCompatActivity() {
             }
             sb.append("===FULL===\n").append(fullText)
             // 탭을 눌러 읽은 경우 구분은 탭 기준, 탭이 없으면 기존 판정
+            val chHint = if (currentTab.isNotBlank()) OrderTabs.channelOf(currentTab) else ""
             val items = if (currentTab.isNotBlank()) {
                 ImportParser.parse(sb.toString(), storeName,
-                    channelHint = OrderTabs.channelOf(currentTab), forceChannel = true)
+                    channelHint = chHint, forceChannel = true)
             } else {
                 ImportParser.parse(sb.toString(), storeName, channelHint = "온라인")
             }
-            if (currentTab == "출국장" || currentTab == "입국장") {
-                items.forEach { if (it.location.isBlank()) it.location = currentTab }
+            if (chHint == "출국장" || chHint == "입국장" || chHint == "오프라인 입국장") {
+                items.forEach {
+                    if (it.location.isBlank()) it.location = if (chHint == "오프라인 입국장") "입국장" else chHint
+                }
             }
             if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
             diag.add((if (currentTab.isBlank()) "단일화면" else currentTab) +
@@ -525,13 +611,18 @@ class StoreLoginActivity : AppCompatActivity() {
             if (items.isEmpty() && currentTab.isNotBlank() && tabRetry < 1) {
                 tabRetry++
                 diag.add(currentTab + " 0건이라 재시도")
-                handler.postDelayed({ clickCurrentTab() }, 1200)
+                val gen = pageGen
+                handler.postDelayed({
+                    if (!isFinishing) { if (pageSpec != null) onPageReady(gen) else clickCurrentTab() }
+                }, 1200)
                 return@evaluateJavascript
             }
             if (currentTab.isBlank()) {
                 // 탭 없는 화면 단일 수집이 끝났다
                 tabQueue.clear()
                 finishCollect()
+            } else if (pageSpec != null) {
+                nextPage()
             } else {
                 // 빈 탭이어도 다음 탭을 마저 읽는다
                 nextTab()
@@ -546,8 +637,10 @@ class StoreLoginActivity : AppCompatActivity() {
         fun isDup(it: Purchase): Boolean = existing.any { e ->
             e.person == personName && e.store == it.store &&
                 ((e.orderNo.isNotBlank() && e.orderNo == it.orderNo && e.name == it.name) ||
-                    (e.name == it.name && e.priceUsd == it.priceUsd &&
-                        (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo)))
+                    (e.voucherNo.isNotBlank() && e.voucherNo == it.voucherNo && e.name == it.name) ||
+                    (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank() &&
+                        (e.orderNo.isBlank() || it.orderNo.isBlank() || e.orderNo == it.orderNo) &&
+                        (e.voucherNo.isBlank() || it.voucherNo.isBlank() || e.voucherNo == it.voucherNo)))
         }
         val labels = items.map {
             (if (it.isReceived()) "[수령·완료 제외] " else "") + (if (isDup(it)) "[이미 있음] " else "") + it.detailLabel() +

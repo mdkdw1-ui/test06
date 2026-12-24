@@ -7,6 +7,93 @@ import org.junit.Test
 class OrderTabsTest {
 
     @Test
+    fun shinsegaeFourOrderUrlsAreEnumeratedWithDistinctChannels() {
+        assertEquals(4, OrderTabs.shinsegaePages.size)
+        assertEquals(
+            listOf(
+                "https://www.ssgdfs.com/kr/mypage/initMyOrderList",
+                "https://www.ssgdfs.com/kr/mypage/initMyOrderEntryList",
+                "https://www.ssgdfs.com/kr/mypage/initMyOffOrderList",
+                "https://www.ssgdfs.com/kr/mypage/initMyOffOrderEntryList"
+            ),
+            OrderTabs.shinsegaeUrls
+        )
+        assertEquals(listOf("온라인", "입국장", "오프라인", "오프라인 입국장"),
+            OrderTabs.shinsegaePages.map { it.channel })
+        // 페이지 id로도 구분이 정확히 매핑되고, 오프라인 지점 출국장/입국장이 구분된다
+        assertEquals("온라인", OrderTabs.channelOf("온라인몰 출국장"))
+        assertEquals("입국장", OrderTabs.channelOf("온라인몰 입국장"))
+        assertEquals("오프라인", OrderTabs.channelOf("오프라인 지점 출국장"))
+        assertEquals("오프라인 입국장", OrderTabs.channelOf("오프라인 지점 입국장"))
+        // 4개 URL 모두 신세계 주문내역 주소로 인식한다 (해시·쿼리가 붙어도)
+        OrderTabs.shinsegaeUrls.forEach {
+            assertTrue(it, OrderTabs.isShinsegaeOrderUrl(it))
+            assertTrue(it, OrderTabs.isShinsegaeOrderUrl(it + "#hashPage1/search_term=6"))
+        }
+        assertEquals(false, OrderTabs.isShinsegaeOrderUrl("https://www.ssgdfs.com/kr/login"))
+        assertEquals(false, OrderTabs.isShinsegaeOrderUrl(""))
+    }
+
+    @Test
+    fun expandPeriodJsOpensTermButtonAndPicksSixMonths() {
+        val js = OrderTabs.expandPeriodJs()
+        listOf("#srchTermBtn", "button.btTerm", "termPicked", "input[type=radio]", "기간:6개월",
+            "6", "개월", "label[for=", "aria-label").forEach {
+            assertTrue("expandPeriodJs 에 '$it' 없음", js.contains(it))
+        }
+        // 기존(전체기간/조회/날짜입력) 기능도 그대로 남아 있어야 한다
+        listOf("전체기간", "최대", "기간", "시작일", "종료일", "조회하기").forEach {
+            assertTrue("expandPeriodJs 에 '$it' 없음", js.contains(it))
+        }
+    }
+
+    @Test
+    fun readPageJsKnowsShinsegaeOfflineCardDom() {
+        val js = OrderTabs.readPageJs()
+        listOf("li.frmSel", ".stateList", "strong.tit", ".dateInfo", "strong.name",
+            "data-bill_no", "b[aria-label]", "출국일", "출국시간", "편명",
+            ".prodFlag .flag.branch", "span.state", ".stateList .state", "em.dollar", "em.won", "em.date",
+            "교환권번호", "수령장소", "구매일", "주문상태", "신세계면세점").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+    }
+
+    @Test
+    fun mergeCollectedKeepsThreeSameNamePriceItemsWithDifferentVouchers() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                voucherNo = "0526122216700002", status = "주문완료"),
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                voucherNo = "0526122016700005", status = "주문완료"),
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                voucherNo = "0526121816700003", status = "주문완료")
+        ))
+        assertEquals(3, collected.size)
+        assertEquals(setOf("0526122216700002", "0526122016700005", "0526121816700003"),
+            collected.map { it.voucherNo }.toSet())
+        // 같은 카드가 다시 읽힐 때만(=교환권번호 동일) 한 건으로 합쳐진다
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0, channel = "오프라인",
+                voucherNo = "0526122216700002", status = "주문완료")
+        ))
+        assertEquals(3, collected.size)
+    }
+
+    @Test
+    fun mergeCollectedKeepsOfflineArrivalChannelSeparate() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0,
+                channel = "오프라인", voucherNo = "V0001"),
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, priceKrw = 2681.0,
+                channel = "오프라인 입국장", voucherNo = "V0002")
+        ))
+        assertEquals(2, collected.size)
+        assertEquals(listOf("오프라인", "오프라인 입국장"), collected.map { it.channel })
+    }
+
+    @Test
     fun shinshegaeTabsMapToChannels() {
         assertEquals("온라인", OrderTabs.channelOf("온라인몰"))
         assertEquals("출국장", OrderTabs.channelOf("출국장"))

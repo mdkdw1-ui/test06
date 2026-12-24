@@ -32,6 +32,22 @@ class PurchaseTest {
     }
 
     @Test
+    fun shinsegaeNewStatusesAreClassified() {
+        // 상품이동중·상품미인도·미인도반입은 아직 받지 않은 주의/진행 상태
+        listOf("상품이동중", "상품미인도", "미인도반입").forEach {
+            assertFalse("$it 는 수령 전이어야 함", p(it).isReceived())
+            assertTrue("$it 는 챙길 주문이어야 함", p(it).isPendingPickup())
+        }
+        // 취소접수·취소처리중·결제실패는 더 이상 챙길 주문이 아니다
+        listOf("취소접수", "취소처리중", "결제실패").forEach {
+            assertTrue("$it 는 완료/종료로 숨겨야 함", p(it).isReceived())
+            assertFalse("$it 는 수령 대기면 안 됨", p(it).isPendingPickup())
+        }
+        assertTrue(p("취소접수").isCanceled())
+        assertTrue(p("취소처리중").isCanceled())
+    }
+
+    @Test
     fun daysUntilPickup() {
         val today = LocalDate.now()
         assertEquals(0L, p("주문완료", today.toString()).daysUntilPickup())

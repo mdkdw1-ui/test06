@@ -13,8 +13,27 @@ object OrderTabs {
         TabSpec("오프라인", "오프라인")
     )
     val channels = tabSpecs.map { it.id }
+
+    // 신세계면세점 주문내역은 탭 전환이 아니라 4개의 서로 다른 URL이다 (2026-12-25 실측).
+    //   온라인몰 > 출국장 / 온라인몰 > 입국장 / 오프라인 지점 > 출국장 / 오프라인 지점 > 입국장
+    // 탭 클릭에 기대지 않고 이 4개 URL을 직접 순회해 읽는다.
+    data class PageSpec(val url: String, val id: String, val channel: String)
+    val shinsegaePages = listOf(
+        PageSpec("https://www.ssgdfs.com/kr/mypage/initMyOrderList", "온라인몰 출국장", "온라인"),
+        PageSpec("https://www.ssgdfs.com/kr/mypage/initMyOrderEntryList", "온라인몰 입국장", "입국장"),
+        PageSpec("https://www.ssgdfs.com/kr/mypage/initMyOffOrderList", "오프라인 지점 출국장", "오프라인"),
+        PageSpec("https://www.ssgdfs.com/kr/mypage/initMyOffOrderEntryList", "오프라인 지점 입국장", "오프라인 입국장")
+    )
+    val shinsegaeUrls: List<String> get() = shinsegaePages.map { it.url }
+
+    fun isShinsegaeOrderUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        return shinsegaePages.any { p -> url.contains(p.url.substringAfter("ssgdfs.com")) }
+    }
+
     fun channelOf(tabId: String): String =
-        tabSpecs.firstOrNull { it.id == tabId }?.channel ?: tabId
+        tabSpecs.firstOrNull { it.id == tabId }?.channel
+            ?: shinsegaePages.firstOrNull { it.id == tabId }?.channel ?: tabId
 
     private fun tabJsCore(): String = """
 function norm(t){return (t||'').replace(/\s+/g,' ').trim();}
@@ -135,6 +154,33 @@ function periodRank(t){
   m=t.match(/(\d+)\s*개월/);if(m)return parseInt(m[1]);
   return -1;
 }
+// 0) 신세계: button.btTerm#srchTermBtn(기본 3개월)을 열어 6개월 라디오를 고른다.
+//    6개월 라디오 클릭 즉시 URL 해시가 srch_term=6 으로 바뀌며 조회된다.
+var termPicked=false;
+var termBtn=document.querySelector('#srchTermBtn,button.btTerm');
+if(termBtn){
+  var termTxt=norm(termBtn.innerText||termBtn.textContent||'');
+  if(!/6\s*개월|전체/.test(termTxt)){try{termBtn.click();}catch(_){}}
+  var rds=document.querySelectorAll('input[type=radio]');
+  for(var q=0;q<rds.length;q++){
+    var rEl=rds[q],rLab=null;
+    if(rEl.id){try{rLab=document.querySelector('label[for="'+rEl.id+'"]');}catch(_){}}
+    if(!rLab&&rEl.closest)rLab=rEl.closest('label');
+    var rTxt=norm((rLab?rLab.innerText||rLab.textContent:'')+' '+(rEl.value||'')+' '+(rEl.getAttribute('aria-label')||''));
+    if(/6\s*개월/.test(rTxt)){
+      try{(rLab||rEl).click();}catch(_){}
+      if(!rEl.checked){try{rEl.click();}catch(_){}}
+      termPicked=true;done.push('기간:6개월');break;
+    }
+  }
+  if(!termPicked){
+    var labs=document.querySelectorAll('label,button,a,span,li');
+    for(var q2=0;q2<labs.length;q2++){
+      var lTxt=norm(labs[q2].innerText||labs[q2].textContent||'');
+      if(/^6\s*개월$/.test(lTxt)&&vis(labs[q2])){try{labs[q2].click();}catch(_){};termPicked=true;done.push('기간:6개월');break;}
+    }
+  }
+}
 // 1) 기간 select: 현재 선택보다 긴 옵션이 있으면 가장 긴 쪽(전체 포함)으로
 var sels=document.querySelectorAll('select');
 for(var i=0;i<sels.length;i++){
@@ -164,6 +210,7 @@ for(var j=0;j<inputs.length;j++){
   if(inp.value!==val){inp.value=val;fire(inp);done.push((isStart?'시작일':'종료일')+val);}
 }
 // 3) 기간 칩/라디오: 전체 > 5년 > 2년 > 1년 > 6개월 > 3개월 순, 기간 문맥 안에서만
+if(!termPicked){
 var cand=[];
 var els=document.querySelectorAll('a,button,label,li,span,div,[role=tab],input[type=radio]');
 for(var n=0;n<els.length;n++){
@@ -189,8 +236,9 @@ if(cand.length){
   if(inp&&inp.checked)already=true;
   if(!already){top.e.click();done.push('기간:'+top.t);}
 }
+}
 // 4) 조회/검색 버튼
-if(done.length){setTimeout(function(){
+if(done.length&&!termPicked){setTimeout(function(){
   var bs=document.querySelectorAll('button,a,input[type=button],input[type=submit]');
   for(var m=0;m<bs.length;m++){var b=bs[m];if(b.closest&&b.closest('header,nav,footer'))continue;if(!vis(b))continue;
   var bt=norm(b.innerText||b.value||'');if(bt==='조회'||bt==='검색'||bt==='조회하기'||bt==='검색하기'||bt==='주문조회'){b.click();break;}}
@@ -219,7 +267,74 @@ var pr=/(?:US\$|USD|\$)\s*[0-9]|[0-9][0-9,.]*\s*USD|[0-9,]{3,}\s*원/i;
 var mr=/주문번호|주문일|출국일|인도장|수령일|수령장소|교환권|항공편|편명|면세품|인도일|출국정보/;
 var stRe=/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료|주문\s*취소|구매\s*취소|인도\s*준비|교환권|주문\s*완료|결제\s*완료|상품\s*준비|인도장\s*도착|운송\s*중|배송\s*중|수령\s*대기|수령\s*예정|미인도|미수령/;
 var allStatusRe=/수령\s*완료|인도\s*완료|교환\s*완료|취소\s*완료|주문\s*취소|주문\s*완료|결제\s*완료|상품\s*준비/g;
-var cards=[],seen={},all=document.querySelectorAll('li,article,tr,div,section');
+// 신세계 오프라인 지점 주문 카드(li.frmSel)는 실제 DOM 구조에서 정확히 필드를 뽑는다.
+//   em.date(구매일) / .prodFlag .flag.branch(지점) / strong.name(상품명) /
+//   .stateList strong.tit=교환권번호→.dateInfo / b[aria-label=출국일|출국시간|편명] /
+//   span.state(주문상태) / em.dollar(달러) / em.won(원화)
+function stxt(e){return e?((e.textContent||'')+'').replace(/\s+/g,' ').trim():'';}
+function stateVal(card,label){
+  var lis=card.querySelectorAll('.stateList li');
+  for(var q=0;q<lis.length;q++){
+    var tit=stxt(lis[q].querySelector('strong.tit'));
+    if(tit&&tit.replace(/\s+/g,'').indexOf(label)>=0){
+      var dv=lis[q].querySelector('.dateInfo,.state');
+      return stxt(dv);
+    }
+  }
+  return '';
+}
+var sCards=[],sSeen={};
+var slis=document.querySelectorAll('li.frmSel');
+for(var s=0;s<slis.length&&sCards.length<120;s++){
+  var li=slis[s];
+  if(li.querySelector('li.frmSel'))continue;
+  var nmEl=li.querySelector('strong.name');
+  if(!nmEl||!li.querySelector('.stateList'))continue;
+  var bill='';
+  var cb=li.querySelector('input[name="checkprod"]');
+  if(cb)bill=cb.getAttribute('data-bill_no')||'';
+  if(!bill){var b0=li.querySelector('[data-off_bill_no]');if(b0)bill=b0.getAttribute('data-off_bill_no')||'';}
+  var voucher=stateVal(li,'교환권번호')||bill||'';
+  var branch=stxt(li.querySelector('.prodFlag .flag.branch,.prodFlag .branch,.flag.branch'))||stxt(li.querySelector('.prodFlag'));
+  var depDate='',depTime='',flight='';
+  var bels=li.querySelectorAll('b[aria-label]');
+  for(var bi=0;bi<bels.length;bi++){
+    var al=bels[bi].getAttribute('aria-label')||'',bv=stxt(bels[bi]);
+    if(al.indexOf('출국일')>=0)depDate=bv;
+    else if(al.indexOf('출국시간')>=0||al.indexOf('시간')>=0)depTime=bv;
+    else if(al.indexOf('편명')>=0)flight=bv;
+  }
+  var stateEl=li.querySelector('.stateList .state');
+  var status=stateEl?stxt(stateEl):'';
+  var usdEl=li.querySelector('.priceArea em.dollar,em.dollar');
+  var krwEl=li.querySelector('.priceArea em.won,em.won');
+  var usd=usdEl?stxt(usdEl):'';
+  var krw=krwEl?stxt(krwEl):'';
+  var dateEl=li.querySelector('em.date');
+  var pd=dateEl?stxt(dateEl):'';
+  var img=li.querySelector('img');
+  var isrc=img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||''):'';
+  var name=stxt(nmEl);
+  if(!name)continue;
+  var dedupKey=voucher||(name+'|'+pd+'|'+usd+'|'+krw);
+  if(sSeen[dedupKey])continue;sSeen[dedupKey]=1;
+  var mp=[];
+  if(pd)mp.push('구매일 '+pd);
+  if(branch)mp.push('수령장소 '+branch);
+  if(voucher)mp.push('교환권번호 '+voucher);
+  if(depDate)mp.push('출국일 '+depDate);
+  if(depTime)mp.push('출국시간 '+depTime);
+  if(flight)mp.push('편명 '+flight);
+  if(status)mp.push('주문상태 '+status);
+  mp.push('신세계면세점');
+  var ptext=[name,pd,branch,voucher,depDate,depTime,flight,status,usd,krw].filter(function(x){return !!x;}).join('\n');
+  sCards.push({name:name,img:isrc,meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!img,
+    structured:{voucher:voucher,branch:branch,depDate:depDate,depTime:depTime,flight:flight,status:status,usd:usd,krw:krw,date:pd}});
+}
+var cards=[],seen={};
+if(sCards.length>0){cards=sCards;}
+else{
+var all=document.querySelectorAll('li,article,tr,div,section');
 for(var i=0;i<all.length&&cards.length<300;i++){
   var e=all[i];if(chr(e))continue;var t=cl(etext(e));
   if(t.length<12||t.length>3000||junk(t))continue;
@@ -252,6 +367,7 @@ for(var i=0;i<all.length&&cards.length<300;i++){
 }
 cards=cards.filter(function(c,i){for(var j=0;j<cards.length;j++){var o=cards[j];
   if(i!==j&&o.text.length<c.text.length&&c.text.indexOf(o.text.slice(0,100))>=0&&(o.hi||(o.name&&o.name.length>=4)))return false;}return true;}).slice(0,60);
+}
 var me=document.querySelector('main,#container,#content,.container,.content')||document.body;
 var full=me?(me.innerText||''):'';
 var hidden=document.body?(document.body.textContent||''):'';
@@ -301,7 +417,11 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                 // 같은 주문이 여러 탭/숨은 패널에 나오면 더 구체적인 구분을 대표로 삼고,
                 // 비어 있던 정보(주문번호·교환권·출국일·인도장·썸네일)는 서로 채운다
                 fun rank(c: String) = when (c) {
-                    "오프라인" -> 4; "출국장", "입국장" -> 3; "온라인" -> 2; else -> 1
+                    "오프라인 입국장" -> 5
+                    "오프라인" -> 4
+                    "출국장", "입국장" -> 3
+                    "온라인" -> 2
+                    else -> 1
                 }
                 val old = collected[idx]
                 val base = if (rank(it.channel) > rank(old.channel)) it else old
@@ -333,8 +453,9 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
         val c = status.replace(" ", "")
         return when {
             c.isBlank() -> 0
-            c.contains("인도장도착") || c.contains("수령대기") || c.contains("인도준비") || c.contains("출국대기") -> 3
-            c.contains("운송중") || c.contains("배송중") || c.contains("상품준비") -> 2
+            c.contains("인도장도착") || c.contains("수령대기") || c.contains("인도준비") || c.contains("출국대기") ||
+                c.contains("상품미인도") || c.contains("미인도반입") -> 3
+            c.contains("운송중") || c.contains("배송중") || c.contains("상품준비") || c.contains("상품이동중") -> 2
             else -> 1
         }
     }

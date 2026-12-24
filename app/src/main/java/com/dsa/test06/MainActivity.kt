@@ -511,6 +511,14 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
+    /** 구분 필터 일치. 오프라인 입국장은 오프라인과 입국장 어느 쪽으로 걸러도 보인다. */
+    private fun channelMatches(filter: String, channel: String): Boolean = when (filter) {
+        "" -> true
+        "오프라인" -> channel == "오프라인" || channel == "오프라인 입국장"
+        "입국장" -> channel == "입국장" || channel == "오프라인 입국장"
+        else -> channel == filter
+    }
+
     private fun filteredSorted(): List<Purchase> {
         val list = purchases.filter { p ->
             val statusOk = when (statusFilter) {
@@ -519,7 +527,7 @@ class MainActivity : AppCompatActivity() {
                 "received" -> p.isReceived()
                 else -> true
             }
-            statusOk && (channelFilter.isBlank() || p.channel == channelFilter) &&
+            statusOk && channelMatches(channelFilter, p.channel) &&
                 (selectedPerson == "전체" || p.person == selectedPerson) && (
                 query.isEmpty() || listOf(p.name, p.brand, p.option, p.store, p.channel, p.status,
                     p.orderNo, p.flightNo, p.voucherNo, p.location)
@@ -555,11 +563,13 @@ class MainActivity : AppCompatActivity() {
         }
         val onlineCount = mine.count { it.channel == "온라인" }
         val offlineCount = mine.count { it.channel == "오프라인" }
+        val offArrCount = mine.count { it.channel == "오프라인 입국장" }
         val depCount = mine.count { it.channel == "출국장" }
         val arrCount = mine.count { it.channel == "입국장" }
         findViewById<TextView>(R.id.allTotal).text =
             "전체 합계 USD " + NumberFormat.getNumberInstance(Locale.US).format(allUsd) +
             "  (" + perPerson + ") · 온라인 " + onlineCount + "건 · 오프라인 " + offlineCount + "건" +
+            (if (offArrCount > 0) " · 오프라인 입국장 " + offArrCount + "건" else "") +
             (if (depCount > 0) " · 출국장 " + depCount + "건" else "") +
             (if (arrCount > 0) " · 입국장 " + arrCount + "건" else "") +
             if (!includeReceived && hiddenCount > 0) " · 수령완료 " + hiddenCount + "건 숨김" else ""
@@ -600,7 +610,9 @@ class MainActivity : AppCompatActivity() {
                 card.findViewById<TextView>(R.id.cardBreakdown).text = breakdown
                 card.findViewById<TextView>(R.id.cardCount).text = items.size.toString() + "건"
                 card.setOnClickListener {
-                    val ch = items.groupBy { it.channel }.maxByOrNull { it.value.size }?.key ?: ""
+                    val rawCh = items.groupBy { it.channel }.maxByOrNull { it.value.size }?.key ?: ""
+                    // 오프라인 입국장은 오프라인 칩(오프라인+오프라인 입국장)으로 묶어 보여준다
+                    val ch = if (rawCh == "오프라인 입국장") "오프라인" else rawCh
                     channelFilter = if (channelFilter == ch) "" else ch
                     bindingChips = true
                     val chipId = when (channelFilter) {
@@ -667,7 +679,7 @@ class MainActivity : AppCompatActivity() {
         val editDepartureTime = view.findViewById<EditText>(R.id.editDepartureTime)
         val editImageUrl = view.findViewById<EditText>(R.id.editImageUrl)
         val editVoucher = view.findViewById<EditText>(R.id.editVoucher)
-        val channelOptions = listOf("구분 미정", "온라인", "오프라인", "출국장", "입국장")
+        val channelOptions = listOf("구분 미정", "온라인", "오프라인", "출국장", "입국장", "오프라인 입국장")
         editChannel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, channelOptions)
 
         if (existing != null) {

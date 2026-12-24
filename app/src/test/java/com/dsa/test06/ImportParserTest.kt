@@ -313,4 +313,118 @@ ORDERMETA: 주문번호 2026122400222 | 주문완료
         )[0]
         assertTrue(p.location.startsWith("인천공항"))
     }
+
+    // ---- 신세계면세점 오프라인 지점 주문 카드(li.frmSel) 실측 DOM 회귀 ----
+    // 2026-12-25 실측 initMyOffOrderList 카드 구조:
+    //   li.frmSel > .info > em.date / .prodFlag .flag.branch / strong.name /
+    //   ul.stateList(li>strong.tit=교환권번호→.dateInfo, strong.tit=출국정보→b[aria-label=출국일|출국시간|편명],
+    //                li>strong.tit=주문상태→span.state) / .priceArea em.dollar, em.won
+    // readPageJs가 이 구조에서 뽑아 보내는 ===ITEM=== 블록과 같은 모양으로 만든다.
+    private fun ssgOffBlock(
+        date: String, branch: String, name: String, voucher: String,
+        depDate: String, depTime: String, flight: String, status: String,
+        usd: String, krw: String
+    ): String = """
+===ITEM===
+NAMEHINT: $name
+ORDERMETA: 구매일 $date | 수령장소 $branch | 교환권번호 $voucher | 출국일 $depDate | 출국시간 $depTime | 편명 $flight | 주문상태 $status | 신세계면세점
+$name
+$date
+$branch
+$voucher
+$depDate
+$depTime
+$flight
+$status
+$usd
+$krw
+""".trimIndent()
+
+    private val ssgStatusFilterLine =
+        "전체 주문완료 상품준비중 상품이동중 인도장도착 인도완료 상품미인도 미인도반입 " +
+            "취소접수 취소처리중 취소완료 주문취소 결제실패"
+
+    @Test
+    fun shinsegaeOfflineFiveCardsFromRealDomAreParsed() {
+        // 실측 12건 중 5건: 알로에99%촉촉수딩젤2 주문완료 3건(교환권번호·구매일만 다름)
+        // + 인도완료 1건 + 취소완료 1건
+        val blocks = listOf(
+            ssgOffBlock("2026.12.22", "명동점", "알로에99%촉촉수딩젤2", "0526122216700002",
+                "2027.02.15", "16:05", "MU268", "주문완료", "${'$'}2", "2,681원"),
+            ssgOffBlock("2026.12.20", "명동점", "알로에99%촉촉수딩젤2", "0526122016700005",
+                "2027.02.15", "16:05", "MU268", "주문완료", "${'$'}2", "2,681원"),
+            ssgOffBlock("2026.12.18", "명동점", "알로에99%촉촉수딩젤2", "0526121816700003",
+                "2027.02.15", "16:05", "MU268", "주문완료", "${'$'}2", "2,681원"),
+            ssgOffBlock("2026.10.05", "인천공항1터미널점", "알로에99%촉촉수딩젤2", "0526100516700001",
+                "2026.10.20", "09:30", "KE123", "인도완료", "${'$'}2", "2,681원"),
+            ssgOffBlock("2026.09.01", "명동점", "알로에99%촉촉수딩젤2", "0526090116700001",
+                "2026.09.15", "13:40", "OZ456", "취소완료", "${'$'}2", "2,681원")
+        )
+        val text = blocks.joinToString("\n") + "\n===FULL===\n" + ssgStatusFilterLine
+        val items = ImportParser.parse(text, "신세계면세점", "오프라인", forceChannel = true)
+
+        // 같은 상품명·가격($2/2,681원)이어도 교환권번호가 달라 5건 모두 살아 있어야 한다
+        assertEquals(5, items.size)
+
+        val pending = items.filter { it.status == "주문완료" }
+        assertEquals(3, pending.size)
+        assertEquals(
+            setOf("0526122216700002", "0526122016700005", "0526121816700003"),
+            pending.map { it.voucherNo }.toSet()
+        )
+        pending.forEach { p ->
+            assertEquals("알로에99%촉촉수딩젤2", p.name)
+            assertEquals("신세계면세점", p.store)
+            assertEquals("오프라인", p.channel)
+            assertEquals("명동점", p.location)
+            assertEquals(2.0, p.priceUsd, 0.001)
+            assertEquals(2681.0, p.priceKrw, 0.001)
+            assertEquals("2027-02-15", p.pickupDate)
+            assertEquals("16:05", p.departureTime)
+            assertEquals("MU268", p.flightNo)
+            assertFalse(p.isReceived())
+            assertTrue(p.isPendingPickup())
+        }
+        // 구매일(em.date) 3건이 각각 보존된다
+        assertEquals("2026-12-22", pending.first { it.voucherNo == "0526122216700002" }.purchaseDate)
+        assertEquals("2026-12-20", pending.first { it.voucherNo == "0526122016700005" }.purchaseDate)
+        assertEquals("2026-12-18", pending.first { it.voucherNo == "0526121816700003" }.purchaseDate)
+
+        val received = items.first { it.status == "인도완료" }
+        assertEquals("인천공항1터미널점", received.location)
+        assertEquals("KE123", received.flightNo)
+        assertEquals("2026-10-20", received.pickupDate)
+        assertTrue(received.isReceived())
+        assertFalse(received.isPendingPickup())
+
+        val canceled = items.first { it.status == "취소완료" }
+        assertTrue(canceled.isReceived())
+        assertTrue(canceled.isCanceled())
+        assertFalse(canceled.isPendingPickup())
+    }
+
+    @Test
+    fun shinsegaeOfflineArrivalChannelHintIsPreserved() {
+        val block = ssgOffBlock("2026.12.22", "명동점", "알로에99%촉촉수딩젤2", "0526122216700002",
+            "2027.02.15", "16:05", "MU268", "주문완료", "${'$'}2", "2,681원")
+        val p = ImportParser.parse(block, "신세계면세점", "오프라인 입국장", forceChannel = true)[0]
+        assertEquals("오프라인 입국장", p.channel)
+        assertEquals("오프라인 입국장", ImportParser.detectChannel("아무 말", "오프라인 입국장"))
+    }
+
+    @Test
+    fun shinsegaeNewOrderStatusesAreDetected() {
+        assertEquals("상품이동중", ImportParser.detectStatus("주문상태 상품이동중"))
+        assertEquals("상품미인도", ImportParser.detectStatus("주문상태 상품미인도"))
+        assertEquals("미인도반입", ImportParser.detectStatus("주문상태 미인도반입"))
+        assertEquals("취소접수", ImportParser.detectStatus("주문상태 취소접수"))
+        assertEquals("취소처리중", ImportParser.detectStatus("주문상태 취소처리중"))
+        assertEquals("결제실패", ImportParser.detectStatus("주문상태 결제실패"))
+        assertEquals("인도장도착", ImportParser.detectStatus("주문상태 인도장도착"))
+        assertEquals("인도완료", ImportParser.detectStatus("주문상태 인도완료"))
+        // 상단 상태 필터 select 전체 목록이 섞인 문구는 상태로 읽지 않는다
+        assertEquals("", ImportParser.detectStatus(ssgStatusFilterLine))
+        assertEquals("주문완료", ImportParser.detectStatus(ssgStatusFilterLine + "\n주문상태 주문완료"))
+        assertEquals("상품이동중", ImportParser.detectStatus(ssgStatusFilterLine + "\n주문상태 상품이동중"))
+    }
 }

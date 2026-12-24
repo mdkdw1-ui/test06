@@ -85,6 +85,7 @@ class PurchaseAdapter(
                 "오프라인" -> pill(channel, "오프라인", R.drawable.bg_pill_offline, Color.parseColor("#C4B5FD"))
                 "출국장" -> pill(channel, "출국장", R.drawable.bg_pill_dep, Color.parseColor("#FCD34D"))
                 "입국장" -> pill(channel, "입국장", R.drawable.bg_pill_arr, Color.parseColor("#F9A8D4"))
+                "오프라인 입국장" -> pill(channel, "오프라인 입국장", R.drawable.bg_pill_arr, Color.parseColor("#F9A8D4"))
                 else -> pill(channel, p.channel, R.drawable.bg_pill_neutral, Color.parseColor("#A9B8D0"))
             }
 
