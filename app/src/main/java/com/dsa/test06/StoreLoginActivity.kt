@@ -198,6 +198,9 @@ class StoreLoginActivity : AppCompatActivity() {
         if (!loggedIn) return
 
         // 로그인 완료: 주문내역 링크로 자동 이동 (없으면 마이페이지 링크)
+        if (storeName == "신세계면세점" && !url.contains("initMyOrderList") && lastAutoNavUrl != "https://www.ssgdfs.com/kr/mypage/initMyOrderList") {
+            autoNavCount++; lastAutoNavUrl = "https://www.ssgdfs.com/kr/mypage/initMyOrderList"; webView.loadUrl(lastAutoNavUrl); return
+        }
         if (autoNavCount >= 4) {
             setGuide("로그인은 됐지만 주문내역 화면을 자동으로 찾지 못했습니다. " +
                 "마이페이지 > 주문내역으로 이동한 뒤 아래 버튼을 눌러 주세요.")
@@ -322,6 +325,7 @@ class StoreLoginActivity : AppCompatActivity() {
 
     private fun scrollStep(auto: Boolean, step: Int) {
         if (isFinishing) { extracting = false; collecting = false; return }
+        if (step == 0) webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
         val fractions = listOf(0.35, 0.7, 1.0, 0.0)
         if (step >= fractions.size) {
             handler.postDelayed({ readPage(auto) }, 500)
@@ -372,7 +376,7 @@ class StoreLoginActivity : AppCompatActivity() {
             "var full=document.body?document.body.innerText:'';" +
             "return JSON.stringify({text:full.slice(0,60000),cards:cards});" +
             "}catch(e){return JSON.stringify({text:document.body?document.body.innerText:'',cards:[]});}})()"
-        webView.evaluateJavascript(js) { raw ->
+        webView.evaluateJavascript(OrderTabs.readPageJs()) { raw ->
             if (isFinishing) { collecting = false; extracting = false; return@evaluateJavascript }
             val json = try {
                 val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
@@ -388,6 +392,7 @@ class StoreLoginActivity : AppCompatActivity() {
                     val nm = c.optString("name")
                     val im = c.optString("img")
                     if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
+                    c.optString("meta").takeIf { it.isNotBlank() }?.let { sb.append("ORDERMETA: ").append(it).append("\n") }
                     if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
                     sb.append(c.optString("text")).append("\n")
                 }
@@ -412,7 +417,9 @@ class StoreLoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSelect(items: List<Purchase>) {
+    private fun showSelect(rawItems: List<Purchase>) {
+        val items = rawItems.filterNot { ImportParser.isJunkItem(it) }
+        if (items.isEmpty()) { setGuide("실제 면세품 없음(배너·서비스 제외). 주문내역 화면에서 다시 눌러주세요."); return }
         val existing = PurchaseStore.load(this)
         fun isDup(it: Purchase): Boolean = existing.any { e ->
             e.person == personName && e.store == it.store &&
@@ -420,11 +427,11 @@ class StoreLoginActivity : AppCompatActivity() {
                     (e.name == it.name && e.priceUsd == it.priceUsd))
         }
         val labels = items.map {
-            (if (isDup(it)) "[이미 있음] " else "") + it.detailLabel() +
+            (if (it.isReceived()) "[수령·완료 제외] " else "") + (if (isDup(it)) "[이미 있음] " else "") + it.detailLabel() +
                 (if (it.orderNo.isNotBlank()) " · " + it.orderNo else "") +
                 (if (it.pickupDate.isNotBlank()) " · 수령 " + it.pickupDate else "")
         }.toTypedArray()
-        val checked = BooleanArray(items.size) { i -> !isDup(items[i]) }
+        val checked = BooleanArray(items.size) { i -> !isDup(items[i]) && !items[i].isReceived() }
         dialogShowing = true
         AlertDialog.Builder(this)
             .setTitle(personName + " 님 " + storeName + " 면세품 " + items.size + "건")

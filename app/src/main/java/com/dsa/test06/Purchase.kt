@@ -28,8 +28,13 @@ data class Purchase(
 ) {
     fun isReceived(): Boolean {
         val st = status.replace(" ", "")
-        return st.contains("수령완료") || st.contains("인도완료") || st.contains("배송완료") ||
-            st.contains("취소완료") || st.contains("주문취소") || st.contains("반품완료")
+        if (st.contains("미수령") || st.contains("미인도") || st.contains("수령전") ||
+            st.contains("수령예정") || st.contains("수령대기") ||
+            st.contains("인도예정") || st.contains("인도대기") || st.contains("인도준비")) return false
+        return st.contains("수령완료") || st.contains("인도완료") || st.contains("교환완료") ||
+            st.contains("배송완료") || st.contains("출국완료") ||
+            st.contains("취소완료") || st.contains("주문취소") || st.contains("반품완료") ||
+            st.contains("결제취소") || st.contains("환불완료") || st == "수령" || st == "인도"
     }
 
     fun daysUntilPickup(): Long? = try {
@@ -55,26 +60,13 @@ data class Purchase(
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("id", id)
-        put("name", name)
-        put("brand", brand)
-        put("option", option)
-        put("store", store)
-        put("channel", channel)
-        put("orderNo", orderNo)
-        put("quantity", quantity)
-        put("priceUsd", priceUsd)
-        put("listPriceUsd", listPriceUsd)
-        put("priceKrw", priceKrw)
-        put("pickupDate", pickupDate)
-        put("flightNo", flightNo)
-        put("location", location)
-        put("status", status)
-        put("memo", memo)
-        put("purchaseDate", purchaseDate)
-        put("person", person)
-        put("departureTime", departureTime)
-        put("imageUrl", imageUrl)
+        put("id", id); put("name", name); put("brand", brand); put("option", option)
+        put("store", store); put("channel", channel); put("orderNo", orderNo)
+        put("quantity", quantity); put("priceUsd", priceUsd); put("listPriceUsd", listPriceUsd)
+        put("priceKrw", priceKrw); put("pickupDate", pickupDate); put("flightNo", flightNo)
+        put("location", location); put("status", status); put("memo", memo)
+        put("purchaseDate", purchaseDate); put("person", person)
+        put("departureTime", departureTime); put("imageUrl", imageUrl)
     }
 
     companion object {
@@ -82,26 +74,13 @@ data class Purchase(
             if (v == v.toLong().toDouble()) "%,d".format(v.toLong()) else "%,.2f".format(v)
 
         fun fromJson(o: JSONObject) = Purchase(
-            id = o.optString("id"),
-            name = o.optString("name"),
-            brand = o.optString("brand"),
-            option = o.optString("option"),
-            store = o.optString("store"),
-            channel = o.optString("channel"),
-            orderNo = o.optString("orderNo"),
-            quantity = o.optInt("quantity", 1),
-            priceUsd = o.optDouble("priceUsd", 0.0),
-            listPriceUsd = o.optDouble("listPriceUsd", 0.0),
-            priceKrw = o.optDouble("priceKrw", 0.0),
-            pickupDate = o.optString("pickupDate"),
-            flightNo = o.optString("flightNo"),
-            location = o.optString("location"),
-            status = o.optString("status"),
-            memo = o.optString("memo"),
-            purchaseDate = o.optString("purchaseDate"),
-            person = o.optString("person"),
-            departureTime = o.optString("departureTime"),
-            imageUrl = o.optString("imageUrl")
+            o.optString("id"), o.optString("name"), o.optString("brand"), o.optString("option"),
+            o.optString("store"), o.optString("channel"), o.optString("orderNo"),
+            o.optInt("quantity", 1), o.optDouble("priceUsd", 0.0), o.optDouble("listPriceUsd", 0.0),
+            o.optDouble("priceKrw", 0.0), o.optString("pickupDate"), o.optString("flightNo"),
+            o.optString("location"), o.optString("status"), o.optString("memo"),
+            o.optString("purchaseDate"), o.optString("person"),
+            o.optString("departureTime"), o.optString("imageUrl")
         )
     }
 }

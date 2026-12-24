@@ -23,7 +23,7 @@ object ImportParser {
 
     // 수령완료·취소를 먼저 본다 (주문완료와 같이 적힌 카드에서 완료를 놓치지 않게)
     private val statusWords = listOf(
-        "수령완료", "인도완료", "취소완료", "주문취소", "반품완료", "배송완료",
+        "수령완료", "인도완료", "교환완료", "출국완료", "결제취소", "환불완료", "취소완료", "주문취소", "반품완료", "배송완료",
         "주문완료", "결제완료", "상품준비중", "상품준비", "인도준비",
         "배송중", "교환권발급", "미인도"
     )
@@ -38,6 +38,19 @@ object ImportParser {
         "수량", "옵션", "브랜드", "상태", "온라인", "오프라인", "인터넷면세점",
         "정가", "정상가", "할인가", "판매가", "금액", "가격"
     )
+
+    private val junkKw = listOf(
+        "ssgdf서비스","ssgdf 서비스","마이픽","mypick","카테고리",
+        "멤버십","등급혜택","출석체크","이벤트","기획전","고객센터","이용약관"
+    )
+    fun isJunkItem(p: Purchase): Boolean {
+        val n = (p.brand + " " + p.name).lowercase().replace(Regex("\\s+"), " ").trim()
+        if (n.isBlank() || n.replace(" ", "") == "ssgdf" || n.startsWith("ssgdf")) return true
+        if (junkKw.any { n.contains(it) || n.replace(" ", "").contains(it.replace(" ", "")) }) return true
+        if (p.priceUsd in 0.01..1.0 && p.priceKrw <= 0 &&
+            (n.contains("서비스") || n.contains("픽") || n.contains("쿠폰"))) return true
+        return p.name.length <= 2 && p.brand.isBlank()
+    }
 
     fun detectStore(text: String, hint: String = ""): String {
         if (hint.isNotBlank()) return hint
@@ -80,7 +93,7 @@ object ImportParser {
         if (text.contains("===ITEM===")) {
             val blocks = text.substringBefore("===FULL===")
                 .split("===ITEM===").map { it.trim() }.filter { it.isNotBlank() }
-            val items = dedupe(blocks.mapNotNull { parseBlock(it, ctx) })
+            val items = dedupe(blocks.mapNotNull { parseBlock(it, ctx) }).filterNot { isJunkItem(it) }
             val named = items.count { it.name.isNotBlank() && !it.name.endsWith("구매") }
             if (items.isNotEmpty() && named >= (items.size + 1) / 2) return items.take(50)
             val plain = parsePlain(full, ctx)
@@ -88,7 +101,7 @@ object ImportParser {
             if (items.isNotEmpty()) return items.take(50)
             return plain
         }
-        return parsePlain(full, ctx)
+        return parsePlain(full, ctx).filterNot { isJunkItem(it) }
     }
 
     private data class Context(
@@ -107,7 +120,8 @@ object ImportParser {
             ?.removePrefix("NAMEHINT:")?.trim() ?: ""
         val hintImg = lines.firstOrNull { it.startsWith("IMG:") }
             ?.removePrefix("IMG:")?.trim() ?: ""
-        val bodyLines = lines.filter { !it.startsWith("NAMEHINT:") && !it.startsWith("IMG:") }
+        val orderMeta = lines.firstOrNull { it.startsWith("ORDERMETA:") }?.removePrefix("ORDERMETA:")?.trim() ?: ""
+        val bodyLines = lines.filter { !it.startsWith("NAMEHINT:") && !it.startsWith("IMG:") && !it.startsWith("ORDERMETA:") }
         val body = bodyLines.joinToString("\n")
 
         val (saleUsd, listUsd) = usdPrices(body)
@@ -145,7 +159,7 @@ object ImportParser {
                 ?: ctx.purchaseDate,
             flightNo = flightRe.find(body)?.groupValues?.get(1) ?: ctx.flight,
             location = findLocation(body).ifBlank { ctx.location },
-            status = statusWords.firstOrNull { body.contains(it) } ?: "",
+            status = statusWords.firstOrNull { (body + " " + orderMeta).replace(" ", "").contains(it) } ?: "",
             departureTime = findDepartureTime(body).ifBlank { ctx.departureTime },
             imageUrl = cleanImageUrl(hintImg)
         )
@@ -206,7 +220,7 @@ object ImportParser {
                     ?: ctx.purchaseDate,
                 flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
                 location = findLocation(windowText).ifBlank { ctx.location },
-                status = statusWords.firstOrNull { windowText.contains(it) } ?: "",
+                status = statusWords.firstOrNull { windowText.replace(" ", "").contains(it) } ?: "",
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime }
             ))
             if (items.size >= 50) break
@@ -364,6 +378,7 @@ object ImportParser {
     private fun isBadName(name: String): Boolean {
         val t = cleanName(name)
         if (t.length < 2 || t.length > 90) return true
+        if (junkKw.any { t.lowercase().contains(it) }) return true
         if (usdRe.containsMatchIn(t) || krwRe.containsMatchIn(t)) return true
         if (dateRe.containsMatchIn(t)) return true
         if (flightRe.matches(t)) return true

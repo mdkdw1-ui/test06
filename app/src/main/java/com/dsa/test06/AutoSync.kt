@@ -39,6 +39,7 @@ object AutoSync {
     )
 
     private const val PREF = "auto_sync"
+    val defaultOrderUrls = mapOf("신세계면세점" to "https://www.ssgdfs.com/kr/mypage/initMyOrderList")
     private val running = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
 
@@ -415,6 +416,7 @@ object AutoSync {
     }
 
     private fun scrollStep(web: WebView, step: Int, done: () -> Unit) {
+        if (step == 0) web.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
         val fractions = listOf(0.35, 0.7, 1.0, 0.0)
         if (step >= fractions.size) {
             handler.postDelayed({ done() }, 500); return
@@ -456,7 +458,7 @@ object AutoSync {
             "var full=document.body?document.body.innerText:'';" +
             "return JSON.stringify({text:full.slice(0,60000),cards:cards});" +
             "}catch(e){return JSON.stringify({text:document.body?document.body.innerText:'',cards:[]});}})()"
-        web.evaluateJavascript(js) { raw ->
+        web.evaluateJavascript(OrderTabs.readPageJs()) { raw ->
             val json = try {
                 val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
                 JSONObject(str)
@@ -469,6 +471,7 @@ object AutoSync {
                     val nm = c.optString("name")
                     val im = c.optString("img")
                     if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
+                    c.optString("meta").takeIf { it.isNotBlank() }?.let { sb.append("ORDERMETA: ").append(it).append("\n") }
                     if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
                     sb.append(c.optString("text")).append("\n")
                 }
@@ -486,6 +489,7 @@ object AutoSync {
         val existing = PurchaseStore.load(context)
         var added = 0; var updated = 0
         for (it in items) {
+            if (ImportParser.isJunkItem(it)) continue
             if (it.store.isBlank()) it.store = store
             val match = existing.firstOrNull { e ->
                 e.person == personName && e.store == it.store &&
@@ -493,6 +497,7 @@ object AutoSync {
                         (e.name == it.name && e.priceUsd == it.priceUsd && it.name.isNotBlank()))
             }
             if (match == null) {
+                if (it.isReceived()) continue
                 it.person = personName
                 existing.add(it); added++
             } else {
