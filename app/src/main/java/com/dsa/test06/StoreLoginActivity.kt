@@ -48,6 +48,9 @@ class StoreLoginActivity : AppCompatActivity() {
     private var currentTab = ""
     private var tabsFound = false
     private val tabCounts = mutableMapOf<String, Int>()
+    private val diag = mutableListOf<String>()
+    private var tabRetry = 0
+    private var pendingManualExtract = false
 
     private fun tabCountText(): String =
         if (!tabsFound) "" else "온라인 " + (tabCounts["온라인"] ?: 0) +
@@ -92,6 +95,10 @@ class StoreLoginActivity : AppCompatActivity() {
                 // SPA는 늦게 그려지므로 두 번 확인한다
                 scheduleCheck(900)
                 scheduleCheck(2800)
+                if (pendingManualExtract) {
+                    pendingManualExtract = false
+                    handler.postDelayed({ extract(auto = false) }, 2500)
+                }
             }
         }
         root.addView(guide)
@@ -265,6 +272,16 @@ class StoreLoginActivity : AppCompatActivity() {
      */
     private fun extract(auto: Boolean) {
         if (extracting || collecting || dialogShowing) return
+        // 신세계는 주문내역 주소로 직접 가서 읽는다 (다른 화면에서 눌러도 됨)
+        val curUrl = webView.url ?: ""
+        if (storeName == "신세계면세점" && !curUrl.contains("initMyOrderList") &&
+            !curUrl.contains("login", true)) {
+            pendingManualExtract = !auto
+            setGuide("신세계 주문내역 화면으로 이동해 읽어오겠습니다...")
+            webView.loadUrl("https://www.ssgdfs.com/kr/mypage/initMyOrderList")
+            if (auto) handler.postDelayed({ extract(auto = true) }, 4500)
+            return
+        }
         extracting = true
         collecting = true
         collectAuto = auto
@@ -273,12 +290,13 @@ class StoreLoginActivity : AppCompatActivity() {
         tabQueue.addAll(OrderTabs.channels)
         tabsFound = false
         tabCounts.clear()
+        diag.clear()
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
         // 조회 기간 확장은 탭 수집 전에 한 번만 한다.
         // 탭을 읽을 때마다 조회하면 화면이 기본 온라인 탭으로 되돌아갈 수 있다.
         webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
-        handler.postDelayed({ if (!isFinishing) nextTab() }, 1300)
+        handler.postDelayed({ if (!isFinishing) nextTab() }, 3000)
     }
 
     private fun nextTab() {
@@ -294,19 +312,38 @@ class StoreLoginActivity : AppCompatActivity() {
             return
         }
         currentTab = tabQueue.removeFirst()
+        tabRetry = 0
+        clickCurrentTab()
+    }
+
+    private fun clickCurrentTab() {
+        if (isFinishing) { collecting = false; extracting = false; return }
         setGuide(currentTab + " 주문내역을 확인하는 중...")
         webView.evaluateJavascript(OrderTabs.clickTabJs(currentTab)) { raw ->
             if (isFinishing) { collecting = false; extracting = false; return@evaluateJavascript }
-            val found = try {
+            val obj = try {
                 val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
-                JSONObject(str).optBoolean("found")
-            } catch (e: Exception) { false }
+                JSONObject(str)
+            } catch (e: Exception) { JSONObject() }
+            val found = obj.optBoolean("found")
+            val href = obj.optString("href")
+            diag.add(currentTab + "탭 " + if (found) "찾음(" + obj.optString("text") + ")" else "못찾음")
             if (found) {
                 tabsFound = true
-                // 탭 전환 후 목록이 그려질 시간을 준 뒤 스크롤하며 읽는다
-                handler.postDelayed({ scrollStep(collectAuto, 0) }, 1600)
+                val cur = webView.url ?: ""
+                if (href.startsWith("http") && href != cur &&
+                    (href.contains("order", true) || href.contains("mypage", true))) {
+                    diag.add(currentTab + " 링크 직접 이동")
+                    webView.loadUrl(href)
+                    handler.postDelayed({ if (!isFinishing) scrollStep(collectAuto, 0) }, 3800)
+                } else {
+                    // 탭 전환/AJAX 목록이 그려질 시간을 충분히 준다
+                    handler.postDelayed({ if (!isFinishing) scrollStep(collectAuto, 0) }, 2800)
+                }
+            } else if (tabRetry < 1) {
+                tabRetry++
+                handler.postDelayed({ clickCurrentTab() }, 1800)
             } else {
-                // 이 탭이 없는 화면이면 다음 탭으로 넘어간다
                 tabCounts[currentTab] = 0
                 handler.postDelayed({ nextTab() }, 300)
             }
@@ -322,11 +359,13 @@ class StoreLoginActivity : AppCompatActivity() {
                 handler.postDelayed({ extract(auto = true) }, 2000)
             } else if (collectAuto) {
                 setGuide("주문내역 화면에서 면세품을 자동으로 읽지 못했습니다. " +
-                    tabCountText() + " 목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
+                    tabCountText() + " 진단: " + diag.joinToString(" / ") +
+                    " 목록이 보이는 화면에서 아래 버튼을 눌러 주세요.")
             } else {
                 AlertDialog.Builder(this).setTitle("가져오기")
                     .setMessage("온라인·오프라인 주문내역에서 구매 내역을 찾지 못했습니다. " +
-                        tabCountText() + " 로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
+                        tabCountText() + "\n진단: " + diag.joinToString(" / ") +
+                        "\n로그인 후 주문내역 목록 화면에서 다시 눌러 주세요.")
                     .setPositiveButton("확인", null).show()
             }
             return
@@ -416,7 +455,18 @@ class StoreLoginActivity : AppCompatActivity() {
                 ImportParser.parse(sb.toString(), storeName, channelHint = "온라인")
             }
             if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
+            diag.add((if (currentTab.isBlank()) "단일화면" else currentTab) +
+                " 카드" + json.optInt("cardCount") + "·파싱" + items.size +
+                "건·글자" + json.optInt("textLen") + "·" +
+                json.optString("url").substringAfter("://").take(60) +
+                "·\"" + json.optString("sample").take(60) + "\"")
             OrderTabs.mergeCollected(collectedItems, items)
+            if (items.isEmpty() && currentTab.isNotBlank() && tabRetry < 1) {
+                tabRetry++
+                diag.add(currentTab + " 0건이라 재시도")
+                handler.postDelayed({ clickCurrentTab() }, 1200)
+                return@evaluateJavascript
+            }
             if (currentTab.isBlank()) {
                 // 탭 없는 화면 단일 수집이 끝났다
                 tabQueue.clear()

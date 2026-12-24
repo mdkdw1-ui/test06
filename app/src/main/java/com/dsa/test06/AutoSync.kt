@@ -151,7 +151,7 @@ object AutoSync {
                 return
             }
             val (profile, store, homeUrl) = combos[idx++]
-            val startUrl = getStartUrl(app, profile.id, store, homeUrl)
+            val startUrl = getStartUrl(app, profile.id, store, defaultOrderUrls[store] ?: homeUrl)
             syncOne(app, profile, store, startUrl) { result, a, u, note ->
                 added += a; updated += u
                 val label = when (result) {
@@ -224,6 +224,8 @@ object AutoSync {
         var currentTab = ""
         var tabsFound = false
         val tabCounts = mutableMapOf<String, Int>()
+        val diag = mutableListOf<String>()
+        var tabRetry = 0
         fun tabCountText(): String =
             if (!tabsFound) "" else "온라인 " + (tabCounts["온라인"] ?: 0) +
                 "건 · 오프라인 " + (tabCounts["오프라인"] ?: 0) + "건"
@@ -248,22 +250,34 @@ object AutoSync {
         }, 55000)
 
         fun finishCollect() {
+            val diagText = diag.joinToString(" / ")
             if (collectedItems.isEmpty()) {
-                finish("empty", note = tabCountText() +
-                    " 확인 URL: ${lastSeenUrl.take(70)}")
+                finish("empty", note = tabCountText() + " 확인 URL: ${lastSeenUrl.take(70)}" +
+                    if (diagText.isNotBlank()) "\n  진단: $diagText" else "")
                 return
             }
             val (a, u) = merge(context, profile.name, store, collectedItems.toList())
-            finish("ok", a, u, note = tabCountText())
+            finish("ok", a, u, note = tabCountText() +
+                if (diagText.isNotBlank()) "\n  진단: $diagText" else "")
         }
 
         lateinit var nextTabFn: () -> Unit
 
+        lateinit var clickCurrentTab: () -> Unit
+
         fun readCurrentTab() {
             scrollStep(web, 0) {
-                readPage(web, store, currentTab) { items ->
+                readPage(web, store, currentTab) { items, pageDiag ->
+                    if (pageDiag.isNotBlank()) diag.add(pageDiag)
                     if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
                     OrderTabs.mergeCollected(collectedItems, items)
+                    // 탭 전환/AJAX가 늦어 0건이면 탭을 다시 눌러 한 번 더 읽는다
+                    if (items.isEmpty() && currentTab.isNotBlank() && tabRetry < 1) {
+                        tabRetry++
+                        diag.add(currentTab + " 0건이라 재시도")
+                        handler.postDelayed({ clickCurrentTab() }, 1200)
+                        return@readPage
+                    }
                     if (currentTab.isBlank()) {
                         tabQueue.clear()
                         finishCollect()
@@ -273,6 +287,7 @@ object AutoSync {
                 }
             }
         }
+
 
         nextTabFn = nextTab@{
             if (finished) return@nextTab
@@ -286,15 +301,37 @@ object AutoSync {
                 return@nextTab
             }
             currentTab = tabQueue.removeFirst()
+            tabRetry = 0
+            clickCurrentTab()
+        }
+
+        clickCurrentTab = clickTab@{
+            if (finished) return@clickTab
             web.evaluateJavascript(OrderTabs.clickTabJs(currentTab)) { raw ->
                 if (finished) return@evaluateJavascript
-                val found = try {
+                val obj = try {
                     val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
-                    JSONObject(str).optBoolean("found")
-                } catch (e: Exception) { false }
+                    JSONObject(str)
+                } catch (e: Exception) { JSONObject() }
+                val found = obj.optBoolean("found")
+                val tabText = obj.optString("text")
+                val href = obj.optString("href")
+                diag.add(currentTab + "탭 " + if (found) "찾음(" + tabText + ")" else "못찾음")
                 if (found) {
                     tabsFound = true
-                    handler.postDelayed({ if (!finished) readCurrentTab() }, 1600)
+                    // 탭 링크가 실제 주소면 그 주소로 직접 이동한다 (오프라인 목록 직접 이동)
+                    val cur = web.url ?: ""
+                    if (href.startsWith("http") && href != cur &&
+                        (href.contains("order", true) || href.contains("mypage", true))) {
+                        diag.add(currentTab + " 링크 직접 이동")
+                        web.loadUrl(href)
+                        handler.postDelayed({ if (!finished) readCurrentTab() }, 3800)
+                    } else {
+                        handler.postDelayed({ if (!finished) readCurrentTab() }, 2800)
+                    }
+                } else if (tabRetry < 1) {
+                    tabRetry++
+                    handler.postDelayed({ clickCurrentTab() }, 1800)
                 } else {
                     tabCounts[currentTab] = 0
                     handler.postDelayed({ nextTabFn() }, 300)
@@ -310,10 +347,11 @@ object AutoSync {
             tabQueue.addAll(OrderTabs.channels)
             tabsFound = false
             tabCounts.clear()
+            diag.clear()
             // 조회 기간 확장은 탭 수집 전에 한 번만 한다.
             // 탭마다 조회하면 화면이 기본 온라인 탭으로 되돌아갈 수 있다.
             web.evaluateJavascript(OrderTabs.expandPeriodJs()) { }
-            handler.postDelayed({ if (!finished) nextTabFn() }, 1300)
+            handler.postDelayed({ if (!finished) nextTabFn() }, 3000)
         }
 
         fun probe() {
@@ -442,7 +480,7 @@ object AutoSync {
         }
     }
 
-    private fun readPage(web: WebView, store: String, tab: String, done: (List<Purchase>) -> Unit) {
+    private fun readPage(web: WebView, store: String, tab: String, done: (List<Purchase>, String) -> Unit) {
         val js = "(function(){try{" +
             "function clean(t){return (t||'').replace(/[ \\t]+/g,' ').trim();}" +
             "var priceRe=/(US\\$|USD|\\$)\\s*[0-9]|[0-9,]{3,}\\s*원/;" +
@@ -487,11 +525,15 @@ object AutoSync {
                 }
             }
             sb.append("===FULL===\n").append(json.optString("text"))
-            done(
-                if (tab.isNotBlank()) ImportParser.parse(
-                    sb.toString(), store, channelHint = tab, forceChannel = true
-                ) else ImportParser.parse(sb.toString(), store, channelHint = "온라인")
-            )
+            val items = if (tab.isNotBlank()) ImportParser.parse(
+                sb.toString(), store, channelHint = tab, forceChannel = true
+            ) else ImportParser.parse(sb.toString(), store, channelHint = "온라인")
+            val pageUrl = json.optString("url").substringAfter("://").take(60)
+            val pageDiag = (if (tab.isBlank()) "단일화면" else tab) +
+                " 카드" + json.optInt("cardCount") + "·파싱" + items.size +
+                "건·글자" + json.optInt("textLen") + "·" + pageUrl +
+                "·\"" + json.optString("sample").take(60) + "\""
+            done(items, pageDiag)
         }
     }
 
