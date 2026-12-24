@@ -292,6 +292,8 @@ class MainActivity : AppCompatActivity() {
                     item.title = if (showReceived) "수령완료 숨기기" else "수령완료 보기"
                     refresh(); true
                 }
+                R.id.action_oracle -> { showOracleSettings(); true }
+                R.id.action_remind_test -> { PickupReminder.checkAndNotify(this, force = true); toast("D-3 알림을 확인했습니다"); true }
                 R.id.action_update -> { checkUpdate(); true }
                 else -> false
             }
@@ -344,14 +346,16 @@ class MainActivity : AppCompatActivity() {
         refresh()
         // 하루 1회 자동 동기화 예약 + 앱 실행 시 자동 확인 (수동 탭 불필요)
         AutoSync.scheduleDaily(this)
+        PickupReminder.scheduleDaily(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         }
+        PickupReminder.checkAndNotify(this, force = false)
         AutoSync.syncOnLaunch(this) {
-            purchases = PurchaseStore.load(this); refresh()
+            purchases = PurchaseStore.load(this); PickupReminder.checkAndNotify(this, force = false); refresh()
         }
     }
 
@@ -411,6 +415,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveAndRefresh() {
         PurchaseStore.save(this, purchases)
+        PickupReminder.checkAndNotify(this, force = false)
         refresh()
     }
 
@@ -508,6 +513,8 @@ class MainActivity : AppCompatActivity() {
         val editChannel = view.findViewById<Spinner>(R.id.editChannel)
         val editListUsd = view.findViewById<EditText>(R.id.editListUsd)
         val editStatus = view.findViewById<EditText>(R.id.editStatus)
+        val editDepartureTime = view.findViewById<EditText>(R.id.editDepartureTime)
+        val editImageUrl = view.findViewById<EditText>(R.id.editImageUrl)
         val channelOptions = listOf("구분 미정", "온라인", "오프라인")
         editChannel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, channelOptions)
 
@@ -528,6 +535,8 @@ class MainActivity : AppCompatActivity() {
             editChannel.setSelection(channelOptions.indexOf(existing.channel).coerceAtLeast(0))
             editListUsd.setText(if (existing.listPriceUsd > 0) existing.listPriceUsd.toString() else "")
             editStatus.setText(existing.status)
+            editDepartureTime.setText(existing.departureTime)
+            editImageUrl.setText(existing.imageUrl)
         } else {
             editQty.setText("1")
             editPurchase.setText(LocalDate.now().toString())
@@ -561,6 +570,8 @@ class MainActivity : AppCompatActivity() {
                     .takeIf { it != "구분 미정" } ?: ""
                 p.listPriceUsd = editListUsd.text.toString().toDoubleOrNull() ?: 0.0
                 p.status = editStatus.text.toString().trim()
+                p.departureTime = editDepartureTime.text.toString().trim()
+                p.imageUrl = editImageUrl.text.toString().trim()
                 if (existing == null) { p.person = currentPerson(); purchases.add(p) }
                 saveAndRefresh()
             }
@@ -612,6 +623,45 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + num)))
             }
             .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    private fun showOracleSettings() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8)
+        }
+        val info = TextView(this).apply {
+            text = "비워두면 100% 로컬 저장만 사용합니다. 면세점 아이디/비밀번호는 저장하거나 전송하지 않습니다."
+            textSize = 12f
+        }
+        val urlInput = EditText(this).apply {
+            hint = "서버 주소 (https://...)"
+            setText(OracleSync.getUrl(this@MainActivity))
+        }
+        val tokenInput = EditText(this).apply {
+            hint = "ACCESS_TOKEN"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(OracleSync.getToken(this@MainActivity))
+        }
+        box.addView(info); box.addView(urlInput); box.addView(tokenInput)
+        AlertDialog.Builder(this).setTitle("개인 Oracle 서버 동기화")
+            .setView(box)
+            .setPositiveButton("저장 후 업로드") { _, _ ->
+                OracleSync.saveConfig(this, urlInput.text.toString(), tokenInput.text.toString())
+                toast("Oracle 서버로 업로드 중...")
+                OracleSync.push(this, Profiles.loadProfiles(this), purchases) { _, m -> toast(m) }
+            }
+            .setNeutralButton("서버에서 불러오기") { _, _ ->
+                OracleSync.saveConfig(this, urlInput.text.toString(), tokenInput.text.toString())
+                toast("Oracle 서버에서 불러오는 중...")
+                OracleSync.pull(this) { ok, m, loaded ->
+                    if (ok && loaded != null) { purchases = loaded.toMutableList(); saveAndRefresh() }
+                    toast(m)
+                }
+            }
+            .setNegativeButton("닫기") { _, _ ->
+                OracleSync.saveConfig(this, urlInput.text.toString(), tokenInput.text.toString())
+            }
             .show()
     }
 

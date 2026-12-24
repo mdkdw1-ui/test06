@@ -383,12 +383,13 @@ object AutoSync {
             "if(!priceRe.test(t))continue;" +
             "var img=e.querySelector('img');" +
             "var alt=img?clean(img.alt||img.title||''):'';" +
+            "var isrc=img?(img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||''):'';" +
             "var a=e.querySelector('a[title]');" +
             "var title=a?clean(a.title):'';" +
             "var lines=t.split('\\n').filter(function(x){return clean(x);}).length;" +
             "if(!alt&&!title&&lines<3)continue;" +
             "var key=t.slice(0,200);if(seen[key])continue;seen[key]=1;" +
-            "cards.push({name:alt||title,text:t.slice(0,1500)});" +
+            "cards.push({name:alt||title,img:isrc,text:t.slice(0,1500)});" +
             "}" +
             "cards=cards.filter(function(c,i){for(var j=0;j<cards.length;j++){" +
             "if(i!==j&&cards[j].text.length<c.text.length&&" +
@@ -407,7 +408,9 @@ object AutoSync {
                     val c = cards.optJSONObject(i) ?: continue
                     sb.append("===ITEM===\n")
                     val nm = c.optString("name")
+                    val im = c.optString("img")
                     if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
+                    if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
                     sb.append(c.optString("text")).append("\n")
                 }
             }
@@ -447,6 +450,8 @@ object AutoSync {
                 match.option = upd(match.option, it.option)
                 match.channel = upd(match.channel, it.channel)
                 match.orderNo = upd(match.orderNo, it.orderNo)
+                match.departureTime = upd(match.departureTime, it.departureTime)
+                match.imageUrl = upd(match.imageUrl, it.imageUrl)
                 if (it.listPriceUsd > 0 && it.listPriceUsd != match.listPriceUsd) {
                     match.listPriceUsd = it.listPriceUsd; changed = true
                 }

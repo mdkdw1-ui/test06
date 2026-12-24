@@ -19,6 +19,7 @@ object ImportParser {
     private val krwRe = Regex("([0-9][0-9,]{2,})\\s*원")
     private val dateRe = Regex("(20\\d{2})[-./년]\\s*(\\d{1,2})[-./월]\\s*(\\d{1,2})")
     private val flightRe = Regex("\\b([A-Z]{2}\\d{3,4})\\b")
+    private val timeRe = Regex("(?:출발|탑승|출국시간)[^0-9]{0,8}([01]?\\d|2[0-3]):([0-5]\\d)")
 
     // 수령완료·취소를 먼저 본다 (주문완료와 같이 적힌 카드에서 완료를 놓치지 않게)
     private val statusWords = listOf(
@@ -72,6 +73,7 @@ object ImportParser {
             purchaseDate = labeledDate(full, listOf("주문일", "주문일자", "구매일", "결제일")) ?: "",
             flight = flightRe.find(full)?.groupValues?.get(1) ?: "",
             location = findLocation(full),
+            departureTime = findDepartureTime(full),
             forceChannel = forceChannel
         )
 
@@ -93,6 +95,7 @@ object ImportParser {
         val store: String, val channel: String, val orderNo: String,
         val pickupDate: String, val purchaseDate: String,
         val flight: String, val location: String,
+        val departureTime: String = "",
         val forceChannel: Boolean = false
     )
 
@@ -102,7 +105,9 @@ object ImportParser {
         if (lines.isEmpty()) return null
         val hintName = lines.firstOrNull { it.startsWith("NAMEHINT:") }
             ?.removePrefix("NAMEHINT:")?.trim() ?: ""
-        val bodyLines = lines.filter { !it.startsWith("NAMEHINT:") }
+        val hintImg = lines.firstOrNull { it.startsWith("IMG:") }
+            ?.removePrefix("IMG:")?.trim() ?: ""
+        val bodyLines = lines.filter { !it.startsWith("NAMEHINT:") && !it.startsWith("IMG:") }
         val body = bodyLines.joinToString("\n")
 
         val (saleUsd, listUsd) = usdPrices(body)
@@ -140,7 +145,9 @@ object ImportParser {
                 ?: ctx.purchaseDate,
             flightNo = flightRe.find(body)?.groupValues?.get(1) ?: ctx.flight,
             location = findLocation(body).ifBlank { ctx.location },
-            status = statusWords.firstOrNull { body.contains(it) } ?: ""
+            status = statusWords.firstOrNull { body.contains(it) } ?: "",
+            departureTime = findDepartureTime(body).ifBlank { ctx.departureTime },
+            imageUrl = cleanImageUrl(hintImg)
         )
     }
 
@@ -199,7 +206,8 @@ object ImportParser {
                     ?: ctx.purchaseDate,
                 flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
                 location = findLocation(windowText).ifBlank { ctx.location },
-                status = statusWords.firstOrNull { windowText.contains(it) } ?: ""
+                status = statusWords.firstOrNull { windowText.contains(it) } ?: "",
+                departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime }
             ))
             if (items.size >= 50) break
         }
@@ -301,6 +309,20 @@ object ImportParser {
     private fun fmtDate(m: MatchResult): String = "%04d-%02d-%02d".format(
         m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()
     )
+
+    private fun findDepartureTime(text: String): String {
+        val m = timeRe.find(text) ?: return ""
+        return m.groupValues[1].padStart(2, '0') + ":" + m.groupValues[2]
+    }
+
+    private fun cleanImageUrl(raw: String): String {
+        val t = raw.trim()
+        return when {
+            t.startsWith("https://") || t.startsWith("http://") -> t
+            t.startsWith("//") -> "https:$t"
+            else -> ""
+        }
+    }
 
     private fun findLocation(text: String): String {
         val m = Regex("(?:인도장|수령장소|수령처|인도장소|수령지)[:\\s]*([^\\n|]{2,40})")

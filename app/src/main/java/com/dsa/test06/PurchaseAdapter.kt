@@ -1,12 +1,13 @@
 package com.dsa.test06
 
+import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import java.text.NumberFormat
-import java.time.LocalDate
 import java.util.Locale
 
 sealed class Row {
@@ -53,6 +54,7 @@ class PurchaseAdapter(
     }
 
     class ItemVH(v: View) : RecyclerView.ViewHolder(v) {
+        private val thumb: ImageView = v.findViewById(R.id.itemThumb)
         private val name: TextView = v.findViewById(R.id.itemName)
         private val detail: TextView = v.findViewById(R.id.itemDetail)
         private val meta: TextView = v.findViewById(R.id.itemMeta)
@@ -60,6 +62,7 @@ class PurchaseAdapter(
         private val date: TextView = v.findViewById(R.id.itemDate)
 
         fun bind(p: Purchase, onClick: (Purchase) -> Unit, onLongClick: (Purchase) -> Unit) {
+            ThumbLoader.load(thumb, p.imageUrl, p.name, p.brand)
             name.text = buildString {
                 if (p.brand.isNotBlank()) append(p.brand + " ")
                 append(p.name.ifBlank { "(상품명 없음)" })
@@ -92,16 +95,31 @@ class PurchaseAdapter(
                 }
                 if (p.priceKrw > 0) append(" / ₩" + krw)
             }
+            val days = p.daysUntilPickup()
+            val dLabel = when {
+                days == null -> ""
+                days == 0L -> " · D-DAY"
+                days > 0L -> " · D-$days"
+                else -> " · 출국완료"
+            }
             date.text = buildString {
-                append("수령 " + p.pickupDate.ifBlank { "미정" })
+                append("출발 " + p.pickupDate.ifBlank { "미정" })
+                if (p.departureTime.isNotBlank()) append(" " + p.departureTime)
                 if (p.flightNo.isNotBlank()) append(" · " + p.flightNo)
+                append(dLabel)
                 if (p.location.isNotBlank()) append(" · " + p.location)
             }
-            val today = LocalDate.now().toString()
+            date.setTextColor(
+                when {
+                    !p.isReceived() && days == 0L -> Color.parseColor("#DC2626")
+                    !p.isReceived() && days != null && days in 1L..3L -> Color.parseColor("#B45309")
+                    else -> Color.parseColor("#475569")
+                }
+            )
             itemView.alpha = when {
-                p.pickupDate == today -> 1.0f
-                p.pickupDate.isNotBlank() && p.pickupDate < today -> 0.45f
-                else -> 0.85f
+                days == 0L -> 1.0f
+                days != null && days < 0L -> 0.55f
+                else -> 0.96f
             }
             itemView.setOnClickListener { onClick(p) }
             itemView.setOnLongClickListener { onLongClick(p); true }
