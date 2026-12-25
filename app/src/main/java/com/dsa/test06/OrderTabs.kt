@@ -71,6 +71,15 @@ object OrderTabs {
             lower.contains("addlgin")
     }
 
+    /**
+     * v1.34: 로그인 만료(로그인 화면 감지) 보고 문구. 어느 화면에서 만료로 판정했는지 주소를 함께 남긴다.
+     * 예) "로그인 화면 감지 (m.hddfs.com/shop/mm/mbshAuca/addLginBase.do)"
+     */
+    fun expiredLoginNote(url: String): String {
+        val short = url.trim().substringAfter("://").take(64)
+        return if (short.isBlank()) "로그인 화면 감지" else "로그인 화면 감지 ($short)"
+    }
+
     /** 탭 클릭 대신 주문내역 URL을 직접 순회해야 하는 면세점의 페이지 목록. 없으면 빈 목록(탭 탐지 방식). */
     fun pagesFor(store: String): List<PageSpec> = when (store) {
         "신세계면세점" -> shinsegaePages
@@ -972,12 +981,60 @@ for(var si0=0;si0<shItems.length&&shCards.length<120;si0++){
   shCards.push({name:shName,img:shImg,link:prodLink(shEl),meta:shMeta.join(' | '),text:shLines.join('\n'),hi:!!shImg});
 }
 if(shItems.length)shDiag='신라 order_item×'+shItems.length+'→'+shCards.length;
-var accDiag=(accEls.length?('dl×'+accEls.length+'['+accD.join(', ')+']'):'')+(lcDiag?(accEls.length?' | ':'')+lcDiag:'')+(shDiag?(accEls.length||lcDiag?' | ':'')+shDiag:'');
+// v1.34: 현대면세점 마이현대 주문현황/주문내역 — m.hddfs.com M_KO common.css 실측 구조
+//   주문현황(.my-situation-swiper .my-panel):
+//     .my-od-date-info(.my-od-badge, .order_num) / .my-od-flex .my-od-product-info-wrap
+//       (.my-od-product img, .my-od-product-info .my-od-product-name, .my-hd-addition-txt)
+//       .my-od-total-price(.krw) / .my-od-code-view(.my-od-pickup/.my-od-barcode/.my-od-cancle)
+//       .airport-info(.order-product__route, .order-product__schedule)
+//   주문내역 목록(.order_list > li .order_goods_info):
+//     .order_goods_tit(.order_num) / .order_goods_img img / .order_prodname / .order_tit / .order_detail
+//     / .order_goods_result .price / .order_schedule / .order-product__status
+//   카드 본문은 flatText(숨김 포함) 전체를 넘겨 ImportParser 가 주문번호·금액·상태·출국일을 뽑게 한다.
+var hdCards=[],hdSeen={},hdDiag='';
+var hdEls=document.querySelectorAll('.my-situation-swiper .my-panel, .order_list > li');
+for(var h0=0;h0<hdEls.length&&hdCards.length<60;h0++){
+  var hdEl=hdEls[h0];
+  if(hdEl.closest&&hdEl.closest('.layerpop,[class*="layerpop"],[role="dialog"]'))continue;
+  if((hdEl.tagName||'').toUpperCase()==='LI'&&!hdEl.querySelector('.order_goods_info'))continue;
+  var hdTxt=flatText(hdEl);
+  if(hdTxt.length<12)continue;
+  var hdNoEl=hdEl.querySelector('.order_num');
+  var hdNo=hdNoEl?cl(hdNoEl.textContent||hdNoEl.innerText||''):'';
+  hdNo=hdNo.replace(/주문\s*번호\s*:?\s*/,'').replace(/\s+/g,'');
+  if(!/^[A-Za-z0-9-]{6,}$/.test(hdNo)){var hnM=hdTxt.match(/주문\s*번호\s*:?\s*([A-Za-z0-9-]{6,})/);hdNo=hnM?hnM[1]:'';}
+  if(!hdNo){var hnM2=hdTxt.match(/\b([A-Z]{1,3}\d{8,})\b/);if(hnM2)hdNo=hnM2[1];}
+  var hdNameEl=hdEl.querySelector('.my-od-product-name, .order_prodname, .order_tit');
+  var hdName=hdNameEl?cl(hdNameEl.getAttribute('title')||hdNameEl.textContent||hdNameEl.innerText||''):'';
+  if(!hdName){var hdAltImg=hdEl.querySelector('.my-od-product img[alt], .order_goods_img img[alt], img[alt]');if(hdAltImg)hdName=cl(hdAltImg.alt||'');}
+  if(hdName&&uiTextRe.test(cl(hdName)))hdName='';
+  var hdBadgeEl=hdEl.querySelector('.my-od-badge, .order-product__status');
+  var hdBadge=hdBadgeEl?cl(hdBadgeEl.textContent||hdBadgeEl.innerText||''):'';
+  var hdImg='';
+  var hdIms=hdEl.querySelectorAll('.my-od-product img, .order_goods_img img, img');
+  for(var h1=0;h1<hdIms.length;h1++){var hdSrc=goodSrc(hdIms[h1]);if(hdSrc){hdImg=hdSrc;break;}}
+  var hdUsd='';var hdUm=hdTxt.match(/(?:US\$|USD|\$)\s*[0-9][0-9,.]*/);if(hdUm)hdUsd=hdUm[0];
+  var hdWon='';var hdWm=hdTxt.match(/[0-9][0-9,]{2,}\s*원/);if(hdWm)hdWon=hdWm[0];
+  if(!hdName&&!hdUsd&&!hdWon)continue;
+  var hdKey=hdNo||(hdName+'|'+hdUsd+'|'+hdWon);
+  if(hdSeen[hdKey])continue;hdSeen[hdKey]=1;
+  var hdDate='';var hdDm=hdTxt.match(/20\d{2}[-./]\s*\d{1,2}[-./]\s*\d{1,2}/);if(hdDm)hdDate=hdDm[0].replace(/\s+/g,'');
+  var hdBody=hdTxt;
+  if(hdNo&&hdBody.indexOf(hdNo)<0)hdBody='주문번호 '+hdNo+'\n'+hdBody;
+  var hdMeta=[];
+  if(hdNo)hdMeta.push('주문번호 '+hdNo);
+  if(hdDate)hdMeta.push(hdDate);
+  if(hdBadge)hdMeta.push('주문상태 '+hdBadge);
+  hdCards.push({name:hdName,img:hdImg,link:prodLink(hdEl),meta:hdMeta.join(' | '),text:hdBody.slice(0,1800),hi:!!hdImg});
+}
+if(hdEls.length)hdDiag='현대 my-od×'+hdEls.length+'→'+hdCards.length;
+var accDiag=(accEls.length?('dl×'+accEls.length+'['+accD.join(', ')+']'):'')+(lcDiag?(accEls.length?' | ':'')+lcDiag:'')+(shDiag?(accEls.length||lcDiag?' | ':'')+shDiag:'')+(hdDiag?(accEls.length||lcDiag||shDiag?' | ':'')+hdDiag:'');
 var cards=[],seen={},domHint='',kidsDiag='';
 if(sCards.length>0){cards=sCards;domHint='li.frmSel×'+sCards.length;}
 else if(aCards.length>0){cards=aCards;domHint='dl.accordion×'+aCards.length;}
 else if(lcCards.length>0){cards=lcCards;domHint='section×'+lcCards.length;}
 else if(shCards.length>0){cards=shCards;domHint='신라 order_item×'+shCards.length;}
+else if(hdCards.length>0){cards=hdCards;domHint='현대 my-od×'+hdCards.length;}
 else{
 var all=document.querySelectorAll('li,article,tr,div,section');
 for(var i=0;i<all.length&&cards.length<300;i++){
@@ -991,7 +1048,7 @@ for(var i=0;i<all.length&&cards.length<300;i++){
   var alt=img?cl(img.alt||img.title||''):'';
   var isrc=img?goodSrc(img):'';
   if(!isrc){var gbs=e.querySelectorAll('[style]');for(var gk=0;gk<gbs.length&&gk<40;gk++){var gu=cssUrl(gbs[gk]);if(okImg(gu)){isrc=gu;break;}}}
-  var ne=e.querySelector('[class*="prd_name"],[class*="prdName"],[class*="goods_name"],[class*="goodsName"],[class*="item_name"],[class*="prd_tit"],[class*="prd_nm"],[class*="goods_tit"],[class*="item_tit"],[class*="product_name"],a[title]');
+  var ne=e.querySelector('[class*="prd_name"],[class*="prdName"],[class*="goods_name"],[class*="goodsName"],[class*="item_name"],[class*="prd_tit"],[class*="prd_nm"],[class*="goods_tit"],[class*="item_tit"],[class*="product_name"],[class*="my-od-product-name"],[class*="order_prodname"],a[title]');
   var nm=(ne?cl(ne.getAttribute('title')||ne.innerText||ne.textContent||''):'')||alt;
   if(nm&&uiTextRe.test(cl(nm)))nm='';
   if(nm===''&&alt&&!uiTextRe.test(cl(alt)))nm=cl(alt);

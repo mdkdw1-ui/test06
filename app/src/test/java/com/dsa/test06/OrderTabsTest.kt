@@ -947,4 +947,118 @@ ${'$'}95.50
         ))
         assertEquals("인도가능", collected[0].status)
     }
+
+    // ---- v1.34: 현대면세점 쿠키·로그인 벽·마이현대 주문 카드 파싱 ----
+
+    @Test
+    fun personSessionCaptureSkipsLoginWallAndGuidePages() {
+        // 현대 주문내역 주소는 비로그인 시 http addLginBase.do(;jsessionid 포함)로 302 된다 (2026-12-25 실측).
+        // 그 화면의 익명 쿠키로 저장된 세션을 덮어쓰지 않아야 한다.
+        assertFalse(PersonSessions.isCapturableUrl(
+            "https://m.hddfs.com/shop/mm/mbshAuca/addLginBase.do;jsessionid=CVutquHJZ?redirectUrl=http%3A%2F%2Fm.hddfs.com%3A80%2Fshop%2Fmm%2FmyOrder%2FlistOrder.do"))
+        assertFalse(PersonSessions.isCapturableUrl("https://m.hddfs.com/shop/mm/mbshAuca/addLginBase.do"))
+        assertFalse(PersonSessions.isCapturableUrl(
+            "https://www.hddfs.com/shop/mm/mbshAuca/addLgin.do?redirectUrl=https%3A%2F%2Fm.hddfs.com%2Fshop%2Fmm%2FmyOrder%2FlistOrder.do"))
+        assertFalse(PersonSessions.isCapturableUrl(
+            "https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2Festore%2Fkr%2Fko%2Fmyshilla%2Forder"))
+        assertFalse(PersonSessions.isCapturableUrl("https://m.kor.lps.lottedfs.com/kr/customer/csContents?prmr=01&scnd=05"))
+        // 주문내역·일반 화면은 그대로 저장한다
+        assertTrue(PersonSessions.isCapturableUrl("https://m.hddfs.com/shop/mm/myOrder/listOrder.do"))
+        assertTrue(PersonSessions.isCapturableUrl("https://www.ssgdfs.com/kr/mypage/initMyOrderList"))
+        assertTrue(PersonSessions.isCapturableUrl("https://m.shilladfs.com/estore/kr/ko/myshilla/order"))
+        assertTrue(PersonSessions.isCapturableUrl(""))
+        assertTrue(PersonSessions.isCapturableUrl(null))
+    }
+
+    @Test
+    fun hyundaiCookieLookupStaysAtDomainRoot() {
+        // 2026-12-25 실측 Set-Cookie: m.hddfs.com JSESSIONID path=/ (secure, HttpOnly), www.hddfs.com DFPKO_JSESSIONID path=/
+        // → 신라(/estore)처럼 하위 경로 세션 쿠키가 없어 도메인 루트에서 읽는다.
+        assertEquals("https://m.hddfs.com/", PersonSessions.cookieLookupUrl("m.hddfs.com", "현대면세점"))
+        assertEquals("https://www.hddfs.com/", PersonSessions.cookieLookupUrl("www.hddfs.com", "현대면세점"))
+        assertEquals("https://hddfs.com/", PersonSessions.cookieLookupUrl("hddfs.com", "현대면세점"))
+    }
+
+    @Test
+    fun expiredLoginNoteIncludesWhereItWasDetected() {
+        val n = OrderTabs.expiredLoginNote("https://m.hddfs.com/shop/mm/mbshAuca/addLginBase.do;jsessionid=ABC")
+        assertEquals("로그인 화면 감지 (m.hddfs.com/shop/mm/mbshAuca/addLginBase.do;jsessionid=ABC)", n)
+        assertEquals("로그인 화면 감지", OrderTabs.expiredLoginNote(""))
+    }
+
+    @Test
+    fun readPageJsKnowsHyundaiMyOdDom() {
+        val js = OrderTabs.readPageJs()
+        listOf(".my-situation-swiper .my-panel", ".order_list > li", ".order_num",
+            ".my-od-product-name", ".my-od-badge", ".order_prodname", ".order_goods_info",
+            ".order_goods_tit", ".order_tit", ".order_detail", ".order-product__status",
+            "hdCards", "현대 my-od×").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+        // 현대 전용 수집은 일반 카드 스캔보다 먼저 와야 한다
+        assertTrue(js.indexOf("hdCards.length>0") < js.indexOf("var all=document.querySelectorAll('li,article,tr,div,section')"))
+    }
+
+    @Test
+    fun hyundaiMyOdPanelCardParsesAsValidOrder() {
+        // readPageJs 현대 분기(.my-situation-swiper .my-panel)가 flatText 로 넘기는 카드 모양
+        val card = """
+===ITEM===
+NAMEHINT: 아벤느 클리낭스 클렌징 젤 100ml
+ORDERMETA: 주문번호 OR2026122105705 | 2026.12.21 | 주문상태 인도준비중
+주문번호 OR2026122105705
+2026.12.21
+인도준비중
+아벤느 클리낭스 클렌징 젤 100ml
+100ml
+${'$'}20.00
+26,000원
+출국일 2027.03.15
+16:05 인천공항 T1 MU268
+""".trimIndent()
+        val full = """
+현대면세점 주문
+총 1건
+""".trimIndent()
+        val items = ImportParser.parse(card + "\n===FULL===\n" + full, "현대면세점", channelHint = "온라인")
+        assertEquals(1, items.size)
+        assertEquals(1, OrderTabs.validCount(items))
+        val p = items[0]
+        assertEquals("현대면세점", p.store)
+        assertEquals("OR2026122105705", p.orderNo)
+        assertEquals("인도준비", p.status)
+        assertTrue(p.isPendingPickup())
+        assertEquals(20.0, p.priceUsd, 0.001)
+        assertEquals(26000.0, p.priceKrw, 0.001)
+        assertEquals("2027-03-15", p.pickupDate)
+        assertEquals("MU268", p.flightNo)
+        assertTrue("상품명: " + p.name, p.name.contains("아벤느"))
+    }
+
+    @Test
+    fun hyundaiOrderListRowsWithOrderGoodsInfoParseToo() {
+        // .order_list > li .order_goods_info 구조(마이현대 주문내역 목록)에서 뽑히는 카드 모양
+        val card = """
+===ITEM===
+NAMEHINT: [WELEDA] 소금치약 75ml
+ORDERMETA: 주문번호 OR2026113005066 | 2026.11.30 | 주문상태 결제완료
+주문번호 OR2026113005066
+2026.11.30
+[WELEDA] 소금치약 75ml
+${'$'}1.00
+1,391원
+출국일 2026.12.31
+결제완료
+""".trimIndent()
+        val items = ImportParser.parse(card + "\n===FULL===\n현대면세점\n총 1건", "현대면세점", channelHint = "온라인")
+        assertEquals(1, items.size)
+        val p = items[0]
+        assertEquals("WELEDA", p.brand)
+        assertEquals("소금치약 75ml", p.name)
+        assertEquals("OR2026113005066", p.orderNo)
+        assertEquals("결제완료", p.status)
+        assertEquals(1.0, p.priceUsd, 0.001)
+        assertEquals(1391.0, p.priceKrw, 0.001)
+        assertEquals("2026-12-31", p.pickupDate)
+    }
 }

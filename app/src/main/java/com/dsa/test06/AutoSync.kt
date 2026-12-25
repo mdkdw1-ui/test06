@@ -324,6 +324,14 @@ object AutoSync {
                     else if (OrderTabs.isOrderPageUrl(store, liveUrl)) liveUrl else lastOrderUrl
                 if (result == "ok" || result == "zero") saveOrderUrl(context, profile.id, store, orderUrl)
             } catch (e: Exception) { }
+            if (result == "expired") {
+                // v1.34: 만료는 finishCollect 를 거치지 않아 진단이 남지 않았다 — 어느 화면에서 만료로 판정했는지 남긴다
+                try {
+                    val where = if (lastSeenUrl.isNotBlank()) lastSeenUrl else url
+                    saveDiag(context, "[${profile.name} · $store] 로그인 만료 감지 · " + where.take(120) +
+                        (if (diag.isNotEmpty()) "\n" + diag.joinToString("\n") else ""))
+                } catch (e: Exception) { }
+            }
             awaitingPage = false
             try { web.stopLoading(); web.destroy() } catch (e: Exception) { }
             done(result, a, u, note)
@@ -537,7 +545,7 @@ object AutoSync {
                 val id = pageSpec?.id ?: ""
                 if (isLoginUrl(cur)) {
                     loginSeen++
-                    finish("expired", note = "로그인 화면 감지")
+                    finish("expired", note = OrderTabs.expiredLoginNote(cur))
                 } else if (currentSpecUrl.isNotBlank() && !isExpectedOrderUrl(cur)) {
                     // 안내 페이지(csContents 등)로 넘어간 상태 → 파싱하지 않고 주문내역으로 복귀
                     diag.add(id + " 주문내역 아님(" + urlShort(cur) + ") → 차단·복귀")
@@ -739,7 +747,7 @@ object AutoSync {
                 val loginPage = json.optBoolean("pw") || isLoginUrl(cur)
                 if (loginPage) {
                     loginSeen++
-                    if (loginSeen >= 2) finish("expired", note = "로그인 화면 감지")
+                    if (loginSeen >= 2) { diag.add("로그인 화면 감지 " + urlShort(cur)); finish("expired", note = OrderTabs.expiredLoginNote(cur)) }
                     return@evaluateJavascript
                 }
                 val orderWords = listOf("주문내역", "주문/인도내역", "인도내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")

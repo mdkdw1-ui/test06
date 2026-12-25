@@ -47,6 +47,20 @@ object PersonSessions {
     internal fun cookieLookupUrl(domain: String, storeName: String): String =
         "https://" + domain + (storeCookiePaths[storeName] ?: "/")
 
+    /**
+     * v1.34: 현재 주소의 쿠키를 세션으로 저장해도 되는지.
+     *  - 로그인 화면·로그인 벽(현대 addLginBase.do/addLgin.do, 신라 /login 등)과 안내 페이지에서는 저장하지 않는다.
+     *  - 세션이 만료되면 서버가 주문내역 주소를 로그인 벽으로 302 시키는데, 그 화면의 익명 JSESSIONID 를
+     *    그대로 저장해 버리면 이전에 저장해 둔 로그인 세션이 덮여 사라진다(로그인 화면을 열었다만 닫아도 같은 일).
+     *  - 저장을 건너뛰면 예전 세션은 그대로 남아, 다시 로그인하기 전까지 "로그인 저장됨" 상태를 해치지 않는다.
+     */
+    internal fun isCapturableUrl(url: String?): Boolean {
+        val u = (url ?: "").trim()
+        if (u.isBlank()) return true
+        if (OrderTabs.isLoginUrl(u) || OrderTabs.isGuideUrl(u)) return false
+        return true
+    }
+
     private fun key(personId: String, storeName: String) = personId + "|" + storeName
 
     private fun secretKey(): SecretKey {
@@ -101,6 +115,8 @@ object PersonSessions {
     /** 현재 WebView 쿠키를 이 사람·면세점 세션으로 암호화해 저장한다. */
     fun capture(context: Context, personId: String, storeName: String, currentUrl: String?) {
         if (personId.isBlank()) return
+        // v1.34: 로그인 화면·안내 페이지의 쿠키로 저장된 세션을 덮어쓰지 않는다
+        if (!isCapturableUrl(currentUrl)) return
         val cm = CookieManager.getInstance()
         val domains = LinkedHashSet<String>()
         storeDomains[storeName]?.let { domains.addAll(it) }

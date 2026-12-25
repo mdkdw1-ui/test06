@@ -20,8 +20,8 @@ defaultConfig {
 applicationId = "com.dsa.test06"
 minSdk = 26
 targetSdk = 35
-versionCode = 133
-versionName = "1.33"
+versionCode = 134
+versionName = "1.34"
 ndk { abiFilters += "arm64-v8a" }
 }
 
