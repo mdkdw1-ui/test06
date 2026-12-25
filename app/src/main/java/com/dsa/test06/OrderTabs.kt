@@ -138,7 +138,7 @@ object OrderTabs {
         val head = text.replace(Regex("\\s+"), " ").trim().take(240)
         if (head.isEmpty()) return false
         if (head.contains("인도장/상품수령안내")) return true
-        if (head.contains("상품수령안내 이전") || head.contains("인도장 위치안내")) return true
+        if (head.contains("상품수령안내 이전")) return true
         return false
     }
 
@@ -498,7 +498,7 @@ return JSON.stringify({clicked:done.join(','),clickedEl:clickedEl});
 // v1.28: 고객센터·인도장 안내 페이지(csContents)는 주문 카드로 읽지 않는다
 var href0=(location.href||'');
 var head0=(document.body?(document.body.innerText||document.body.textContent||''):'').replace(/\s+/g,' ').trim().slice(0,180);
-if(/\/customer\/|csContents|\/wAncm/i.test(href0)||head0.indexOf('인도장/상품수령안내')>=0||head0.indexOf('상품수령안내 이전')>=0||head0.indexOf('인도장 위치안내')>=0){
+if(/\/customer\/|csContents|\/wAncm/i.test(href0)||head0.indexOf('인도장/상품수령안내')>=0||head0.indexOf('상품수령안내 이전')>=0){
   return JSON.stringify({url:href0,title:document.title||'',cardCount:0,textLen:0,busy:false,sample:head0.slice(0,80),cards:[],text:'',blocked:true});
 }
 function cl(t){return (t||'').replace(/[ \t]+/g,' ').trim();}
