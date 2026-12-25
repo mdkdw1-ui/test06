@@ -35,7 +35,8 @@ object AutoSync {
         // 롯데는 PC 시작 주소(kor.lottedfs.com)가 모바일 WebView에서 리다이렉트 루프를 타므로
         // 리다이렉트 없는 모바일 직접 주소를 쓴다 (OrderTabs.LOTTE_HOME_URL · 1홉 200).
         "롯데면세점" to OrderTabs.LOTTE_HOME_URL,
-        "신라면세점" to "https://www.shilladfs.com",
+        // 신라는 주문내역 URL 이 확인돼 있다 (홈 www.shilladfs.com 은 모바일에서 영문 홈으로 302).
+        "신라면세점" to OrderTabs.SHILLA_ORDER_URL,
         "신세계면세점" to "https://www.ssgdfs.com",
         "현대면세점" to "https://www.hddfs.com"
     )
@@ -56,6 +57,7 @@ object AutoSync {
         if (OrderTabs.isGuideUrl(url)) return
         if (store == "롯데면세점" && !OrderTabs.isLotteOrderUrl(url)) return
         if (store == "신세계면세점" && !OrderTabs.isShinsegaeOrderUrl(url)) return
+        if (store == "신라면세점" && !OrderTabs.isShillaOrderUrl(url)) return
         if (!OrderTabs.isOrderPageUrl(store, url)) return
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString("order_url|$personId|$store", url)
@@ -745,13 +747,18 @@ object AutoSync {
                 val urlOrder = when (store) {
                     "롯데면세점" -> OrderTabs.isLotteOrderUrl(cur)
                     "신세계면세점" -> OrderTabs.isShinsegaeOrderUrl(cur)
+                    "신라면세점" -> OrderTabs.isShillaOrderUrl(cur)
                     else -> listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
                         .any { lower.contains(it) }
                 }
                 val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
                 val hasTabs = text.contains("온라인") && text.contains("오프라인")
-                if (hasOrder && (urlOrder || text.contains("주문번호")) &&
-                    (hasPrice || hasTabs || text.contains("면세품"))) {
+                // v1.33: 신라면세점은 확인된 주문내역 주소(/myshilla/order)에 닿으면 주문이 0건이거나
+                //        가격 표기가 없어도 바로 읽는다 (빈 화면도 '총 0건'인지 화면으로 판단).
+                val shillaOrderPage = store == "신라면세점" && OrderTabs.isShillaOrderUrl(cur)
+                if (shillaOrderPage ||
+                    (hasOrder && (urlOrder || text.contains("주문번호")) &&
+                        (hasPrice || hasTabs || text.contains("면세품")))) {
                     saveOrderUrl(context, profile.id, store, cur)
                     if (!extracting && !extractScheduled) {
                         extractScheduled = true

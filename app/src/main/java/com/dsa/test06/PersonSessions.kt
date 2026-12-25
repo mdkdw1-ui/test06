@@ -32,6 +32,21 @@ object PersonSessions {
         "현대면세점" to listOf("www.hddfs.com", "m.hddfs.com", "hddfs.com")
     )
 
+    // v1.33: 쿠키 Path 가 하위 경로로 묶인 사이트는 그 경로로 쿠키를 읽어야 실제 세션 쿠키까지 저장된다.
+    //  - 신라면세점(/estore): 2026-12-25 실측 Set-Cookie — 로그인 세션 쿠키 JSESSIONID-B2CACC 가
+    //    Path=/estore, shillaHistoryKey 가 Path=/estore/kr/ko 로 내려온다.
+    //    CookieManager.getCookie("https://m.shilladfs.com") 는 Path=/ 에 맞는 쿠키만 돌려줘서
+    //    JSESSIONID 만 저장하고 정작 /estore 세션 쿠키를 놓쳤다(동기화 때 로그인 만료).
+    //  - 주문내역 경로로 읽으면 Path=/, /estore, /estore/kr/ko 쿠키가 모두 포함된다.
+    //    복원은 기존처럼 Path=/ 로 넣으므로 /estore 요청에도 그대로 전송된다.
+    private val storeCookiePaths = mapOf(
+        "신라면세점" to "/estore/kr/ko/myshilla/order"
+    )
+
+    /** 쿠키를 읽을 조회 URL. storeCookiePaths 가 있는 면세점은 하위 경로까지 포함한다. */
+    internal fun cookieLookupUrl(domain: String, storeName: String): String =
+        "https://" + domain + (storeCookiePaths[storeName] ?: "/")
+
     private fun key(personId: String, storeName: String) = personId + "|" + storeName
 
     private fun secretKey(): SecretKey {
@@ -95,7 +110,7 @@ object PersonSessions {
         } catch (e: Exception) { }
         val obj = JSONObject()
         for (d in domains) {
-            val cookie = cm.getCookie("https://" + d)
+            val cookie = cm.getCookie(cookieLookupUrl(d, storeName))
             if (!cookie.isNullOrBlank()) obj.put(d, cookie)
         }
         if (obj.length() == 0) return

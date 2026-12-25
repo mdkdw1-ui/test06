@@ -803,4 +803,148 @@ ${'$'}140.00
         assertTrue(d, d.contains("총12건보다1건많음(파싱13건"))
         assertTrue(d, d.contains("DOM li.frmSel×16"))
     }
+
+    // ---- v1.33: 신라면세점 주문내역 인식 · /estore 경로 쿠키 · 신라 카드 파싱 ----
+
+    @Test
+    fun shillaOrderUrlIsRecognizedAndOtherMyShillaPagesAreNot() {
+        // 2026-12-25 공개 JS 확인: Fnb.config.moveMyShillaOrderUrl = contextPath + "/myshilla/order"
+        assertTrue(OrderTabs.isShillaOrderUrl(OrderTabs.SHILLA_ORDER_URL))
+        assertTrue(OrderTabs.isShillaOrderUrl(OrderTabs.SHILLA_ORDER_URL + "?page=2"))
+        assertTrue(OrderTabs.isShillaOrderUrl(OrderTabs.SHILLA_ORDER_URL + "#top"))
+        assertTrue(OrderTabs.isShillaOrderUrl("https://m.shilladfs.com/estore/kr/ko/myshilla/orderDetail?orderId=1"))
+        // 마이신라의 다른 화면은 주문내역이 아니다 (예전에는 'myshilla' 포함만으로 통과했음)
+        assertEquals(false, OrderTabs.isShillaOrderUrl("https://m.shilladfs.com/estore/kr/ko/myshilla/main"))
+        assertEquals(false, OrderTabs.isShillaOrderUrl("https://m.shilladfs.com/estore/kr/ko/myshilla/contents/wishlist"))
+        // 로그인 주소(nextUrl 에 주문 경로가 붙어도)와 빈 값·다른 면세점은 아니다
+        assertEquals(false, OrderTabs.isShillaOrderUrl("https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2Festore%2Fkr%2Fko%2Fmyshilla%2Forder"))
+        assertEquals(false, OrderTabs.isShillaOrderUrl("https://m.shilladfs.com/estore/kr/ko/login?nextUrl=/estore/kr/ko/myshilla/order"))
+        assertEquals(false, OrderTabs.isShillaOrderUrl(""))
+        assertEquals(false, OrderTabs.isShillaOrderUrl("https://www.ssgdfs.com/kr/mypage/initMyOrderList"))
+        // isOrderPageUrl("신라면세점") 은 주문내역 주소만 통과시킨다
+        assertTrue(OrderTabs.isOrderPageUrl("신라면세점", OrderTabs.SHILLA_ORDER_URL))
+        assertEquals(false, OrderTabs.isOrderPageUrl("신라면세점", "https://m.shilladfs.com/estore/kr/ko/myshilla/main"))
+        assertEquals(false, OrderTabs.isOrderPageUrl("신라면세점", "https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2Festore%2Fkr%2Fko%2Fmyshilla%2Forder"))
+    }
+
+    @Test
+    fun shillaCookieLookupUsesOrderPathSoPathScopedSessionCookieIsCaptured() {
+        // Set-Cookie 실측: JSESSIONID-B2CACC Path=/estore, shillaHistoryKey Path=/estore/kr/ko
+        // CookieManager.getCookie 는 경로 / 에 맞는 쿠키만 돌려주므로 주문내역 경로로 읽는다
+        assertEquals("https://m.shilladfs.com/estore/kr/ko/myshilla/order",
+            PersonSessions.cookieLookupUrl("m.shilladfs.com", "신라면세점"))
+        assertEquals("https://shilladfs.com/estore/kr/ko/myshilla/order",
+            PersonSessions.cookieLookupUrl("shilladfs.com", "신라면세점"))
+        // 다른 면세점은 기존대로 도메인 루트에서 읽는다
+        assertEquals("https://m.kor.lps.lottedfs.com/",
+            PersonSessions.cookieLookupUrl("m.kor.lps.lottedfs.com", "롯데면세점"))
+        assertEquals("https://www.ssgdfs.com/",
+            PersonSessions.cookieLookupUrl("www.ssgdfs.com", "신세계면세점"))
+    }
+
+    @Test
+    fun expandPeriodJsReadsDateInputTitleAndRecentPrefixInSelect() {
+        val js = OrderTabs.expandPeriodJs()
+        // 신라 모바일 날짜 입력은 title="시작일 선택"/"종료일 선택", id 가 Sdate/Edate 형태다
+        assertTrue(js.contains("getAttribute('title')"))
+        assertTrue(js.contains("sdate"))
+        assertTrue(js.contains("edate"))
+        // select 옵션 문구 '최근 6개월' 도 6개월로 인식한다
+        assertTrue(js.contains("otRaw.replace(/^최근\\s*/,'').replace(/\\s*이내$/,'')"))
+    }
+
+    @Test
+    fun readPageJsKnowsShillaOrderHistoryDom() {
+        val js = OrderTabs.readPageJs()
+        listOf(".order_history_wrap .order_item", ".item_wrap", ".item_number .number",
+            ".item_info .item_title .title", ".item_price .dollar", ".item_price .won",
+            ".prd_label_branch", ".item_event", ".online_content", ".offline_content",
+            "shCards", "신라 order_item×").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+        // 신라 전용 분기는 일반 카드 스캔보다 먼저 와야 한다
+        assertTrue(js.indexOf("shCards.length>0") < js.indexOf("var all=document.querySelectorAll('li,article,tr,div,section')"))
+    }
+
+    @Test
+    fun shillaOrderCardsFromOnlineAndOfflineSectionsParseAsValidOrders() {
+        // readPageJs 신라 분기가 만드는 카드와 같은 모양의 텍스트
+        val online = """
+===ITEM===
+NAMEHINT: [설화수] 윤조에센스 90ml
+ORDERMETA: 주문번호 2026122500001234 | 주문일 2026.12.25 | 온라인
+주문번호 2026122500001234
+주문번호
+설화수 윤조에센스 90ml
+${'$'}120.00
+160,000원
+주문일 2026.12.25
+인도가능
+온라인
+""".trimIndent()
+        val offline = """
+===ITEM===
+NAMEHINT: [조말론] 우드 세이지 앤 씨 솔트 코롱 100ml
+ORDERMETA: 주문번호 2026122500005678 | 주문일 2026.12.24 | 수령장소 서울점 | 오프라인
+주문번호 2026122500005678
+주문번호
+조말론 우드 세이지 앤 씨 솔트 코롱 100ml
+${'$'}95.50
+128,000원
+주문일 2026.12.24
+서울점
+오프라인
+""".trimIndent()
+        val full = """
+신라면세점 주문내역
+총 2건
+주문일 2026.12.25
+출국일 2027.02.15
+""".trimIndent()
+        val payload = online + "\n" + offline + "\n===FULL===\n" + full
+        // 온라인 탭으로 읽는 상황(forceChannel)에서도 오프라인 카드는 본문의 '오프라인' 표기로 구분된다
+        val items = ImportParser.parse(payload, "신라면세점", channelHint = "온라인", forceChannel = true)
+        assertEquals(2, items.size)
+        assertEquals(2, OrderTabs.validCount(items))
+        val on = items.first { it.orderNo == "2026122500001234" }
+        assertEquals("신라면세점", on.store)
+        assertEquals("온라인", on.channel)
+        assertEquals("설화수", on.brand)
+        assertEquals("윤조에센스 90ml", on.name)
+        assertEquals(120.0, on.priceUsd, 0.001)
+        assertEquals(160000.0, on.priceKrw, 0.001)
+        assertEquals("인도가능", on.status)
+        assertTrue(on.isPendingPickup())
+        assertEquals("2026-12-25", on.purchaseDate)
+        assertEquals("2027-02-15", on.pickupDate)
+        val off = items.first { it.orderNo == "2026122500005678" }
+        assertEquals("오프라인", off.channel)
+        assertEquals("서울점", off.location)
+    }
+
+    @Test
+    fun explicitZeroOrdersCoversShillaNoticeVariants() {
+        assertTrue(OrderTabs.isExplicitZeroOrders("주문/취소 내역이 없습니다"))
+        assertTrue(OrderTabs.isExplicitZeroOrders("조회된 주문내역이 존재하지 않습니다"))
+        assertTrue(OrderTabs.isExplicitZeroOrders("주문내역\n총\n0\n건"))
+        assertEquals(false, OrderTabs.isExplicitZeroOrders("전체 총 3건 주문번호 2026122500001234 윤조에센스 \$120"))
+        assertEquals(false, OrderTabs.isExplicitZeroOrders("주문 0건 또는 인식 실패"))
+    }
+
+    @Test
+    fun shillaIndoGaneungStatusIsPendingAndRankedWithProgress() {
+        assertTrue(ImportParser.isClearStatus("인도가능"))
+        val p = Purchase(name = "윤조에센스 90ml", priceUsd = 120.0, channel = "온라인", status = "인도가능")
+        assertEquals("pending", PurchaseStats.bucketOf(p))
+        assertTrue(p.isPendingPickup())
+        // 같은 주문이 다른 탭에서 '주문완료'로 보여도 더 구체적인 '인도가능'을 유지한다
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "윤조에센스 90ml", priceUsd = 120.0, channel = "온라인", orderNo = "O1", status = "주문완료")
+        ))
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "윤조에센스 90ml", priceUsd = 120.0, channel = "온라인", orderNo = "O1", status = "인도가능")
+        ))
+        assertEquals("인도가능", collected[0].status)
+    }
 }

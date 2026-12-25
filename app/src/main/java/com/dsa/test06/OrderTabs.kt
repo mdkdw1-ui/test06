@@ -89,6 +89,19 @@ object OrderTabs {
     }
 
     /**
+     * 신라면세점 주문내역 화면 주소인지 (v1.33).
+     * 2026-12-25 공개 JS 확인: Fnb.config.moveMyShillaOrderUrl = contextPath + "/myshilla/order"
+     *  - 주문내역: https://m.shilladfs.com/estore/kr/ko/myshilla/order (쿼리·해시·하위 경로 포함)
+     *  - 주문내역이 아닌 마이신라 화면(/myshilla/main, /myshilla/contents/wishlist 등)이나
+     *    nextUrl 에 주문 경로가 인코딩된 로그인 주소는 주문내역으로 보지 않는다.
+     */
+    fun isShillaOrderUrl(url: String): Boolean {
+        if (url.isBlank() || isLoginUrl(url) || isGuideUrl(url)) return false
+        val l = url.lowercase()
+        return l.contains("shilladfs.com") && l.contains("/myshilla/order")
+    }
+
+    /**
      * 롯데면세점에 저장돼 있던 옛 주소(PC 주소·/kr 게이트웨이·루트)를 리다이렉트 루프 없는
      * 모바일 직접 주소로 바꾼다. 롯데 주소가 아니면 null.
      */
@@ -125,6 +138,7 @@ object OrderTabs {
         return when (store) {
             "롯데면세점" -> isLotteOrderUrl(url)
             "신세계면세점" -> isShinsegaeOrderUrl(url)
+            "신라면세점" -> isShillaOrderUrl(url)
             else -> listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
                 .any { l.contains(it) }
         }
@@ -152,6 +166,8 @@ object OrderTabs {
         val t = text.replace(Regex("\\s+"), " ")
         if (Regex("총\\s*0\\s*건").containsMatchIn(t)) return true
         if (Regex("(?:주문|구매)(?:\\s*내역)?\\s*이?\\s*없(?:습니다|어요)").containsMatchIn(t)) return true
+        // v1.33: '주문/취소 내역이 없습니다', '조회된 주문내역이 존재하지 않습니다' 같은 변형 (신라면세점)
+        if (Regex("(?:주문|구매|조회)[^\\n]{0,14}내역[^\\n]{0,4}(?:없|존재하지\\s*않)").containsMatchIn(t)) return true
         return false
     }
 
@@ -515,7 +531,9 @@ for(var i=0;i<sels.length;i++){
   if(!vis(sels[i])||!notChrome(sels[i])||!filterBox(sels[i])||badLink(sels[i]))continue;
   var best=null,br=-1,hasPeriod=false,curRank=-1;
   for(var k=0;k<sels[i].options.length;k++){
-    var ot=norm(sels[i].options[k].text||''),r=periodRank(ot);
+    var otRaw=norm(sels[i].options[k].text||'');
+    var ot=otRaw.replace(/^최근\s*/,'').replace(/\s*이내$/,'');
+    var r=periodRank(ot);
     if(/개월|년|전체|최대/.test(ot)&&r>=0)hasPeriod=true;
     if(r>br){br=r;best=sels[i].options[k];}
     if(sels[i].options[k].value===sels[i].value||sels[i].options[k].selected)curRank=Math.max(curRank,r);
@@ -528,11 +546,11 @@ for(var i=0;i<sels.length;i++){
 var today=new Date(),iso=function(d){return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);};
 var inputs=document.querySelectorAll('input');
 for(var j=0;j<inputs.length;j++){
-  var inp=inputs[j],key=((inp.id||'')+' '+(inp.name||'')+' '+(inp.placeholder||'')+' '+(inp.getAttribute('aria-label')||'')).toLowerCase();
+  var inp=inputs[j],key=((inp.id||'')+' '+(inp.name||'')+' '+(inp.placeholder||'')+' '+(inp.getAttribute('aria-label')||'')+' '+(inp.getAttribute('title')||'')).toLowerCase();
   var isDate=inp.type==='date'||/date|날짜|기간|시작|종료|from|to|start|end|bgn|begin/.test(key);
   if(!isDate||inp.type==='hidden'||!vis(inp)||!notChrome(inp)||!filterBox(inp)||badLink(inp))continue;
-  var isStart=/start|from|bgn|begin|시작|부터/.test(key);
-  var isEnd=/end|to|종료|까지/.test(key)&&!isStart;
+  var isStart=/start|from|bgn|begin|시작|부터|sdate/.test(key);
+  var isEnd=/end|to|종료|까지|edate/.test(key)&&!isStart;
   if(!isStart&&!isEnd)continue;
   var val=isStart?'2020-01-01':iso(today);
   if(inp.type!=='date'&&/\d{4}\.\d{2}\.\d{2}/.test(inp.value||''))val=val.replace(/-/g,'.');
@@ -699,7 +717,7 @@ function stateLiText(card,label){
 }
 var sCards=[],sSeen={};
 // v1.30: 팝업/레이어 안의 복제 카드는 주문이 아니고, 주문상태가 주문 상태로 읽히지 않는 li.frmSel도 건너뛴다
-var knownStatusRe=/주문\s*완료|결제\s*완료|상품\s*준비|상품\s*이동|인도장\s*도착|인도\s*준비|인도\s*완료|수령\s*완료|교환\s*완료|상품\s*미인도|미인도\s*반입|미인도|미수령|취소\s*접수|취소\s*처리|취소\s*완료|주문\s*취소|구매\s*취소|결제\s*실패|운송\s*중|배송\s*중|출국\s*완료|수령\s*대기|수령\s*예정/;
+var knownStatusRe=/주문\s*완료|결제\s*완료|상품\s*준비|상품\s*이동|인도장\s*도착|인도\s*준비|인도\s*가능|인도\s*대기|인도\s*예정|인도\s*완료|수령\s*완료|교환\s*완료|상품\s*미인도|미인도\s*반입|미인도|미수령|취소\s*접수|취소\s*처리|취소\s*완료|주문\s*취소|구매\s*취소|결제\s*실패|운송\s*중|배송\s*중|출국\s*완료|수령\s*대기|수령\s*예정/;
 var slis=document.querySelectorAll('li.frmSel');
 for(var s=0;s<slis.length&&sCards.length<120;s++){
   var li=slis[s];
@@ -887,11 +905,79 @@ if(aCards.length===0){
   }
   if(lroots.length)lcDiag='sec'+lroots.length+'→'+lcCards.length;
 }
-var accDiag=(accEls.length?('dl×'+accEls.length+'['+accD.join(', ')+']'):'')+(lcDiag?(accEls.length?' | ':'')+lcDiag:'');
+// v1.33: 신라면세점 모바일 주문내역(.order_history_wrap) — m.shilladfs.com content.css 실측 구조
+//   .order_item > .item_wrap
+//     .item_number(.title/.number 주문번호, .order_mem, .prd_label_branch)
+//     .item_box(.item_img img, .item_info .item_title(.set/.title/.text) / .item_price(.dollar,.won) /
+//                .item_date(.date) / .item_event)
+//   .order_history_wrap .online_content / .offline_content 안에 각각 렌더된다.
+//   일반 카드 스캔은 가장 안쪽 조각(.item_info)만 남겨 주문번호·이미지를 놓치므로 전용 수집을 먼저 쓴다.
+var shCards=[],shSeen={},shDiag='';
+var shItems=document.querySelectorAll('.order_history_wrap .order_item');
+for(var si0=0;si0<shItems.length&&shCards.length<120;si0++){
+  var shEl=shItems[si0];
+  if(shEl.closest&&shEl.closest('.layerpop,[class*="layerpop"],[role="dialog"]'))continue;
+  var shWrap=shEl.querySelector('.item_wrap')||shEl;
+  var shFlat=flatText(shWrap);
+  if(shFlat.length<10)continue;
+  var shNoEl=shWrap.querySelector('.item_number .number');
+  var shNo=shNoEl?cl(shNoEl.textContent||''):'';
+  if(!shNo){var shNoM=shFlat.match(/주문\s*번호\s*:?\s*([A-Za-z0-9-]{6,})/);if(shNoM)shNo=shNoM[1];}
+  var shNameEl=shWrap.querySelector('.item_info .item_title .title')||shWrap.querySelector('.item_title .title')||shWrap.querySelector('[class*="prd_name"],[class*="goods_name"]');
+  var shSetEl=shWrap.querySelector('.item_info .item_title .set');
+  var shName=shNameEl?cl(((shSetEl?shSetEl.textContent:'')+' '+(shNameEl.textContent||'')).replace(/\s+/g,' ')):'';
+  if(!shName){var shTitleBox=shWrap.querySelector('.item_title');if(shTitleBox)shName=cl(shTitleBox.textContent||'');}
+  if(!shName){var shAltImg=shWrap.querySelector('.item_img img[alt],img[alt]');if(shAltImg)shName=cl(shAltImg.alt||'');}
+  if(shName&&uiTextRe.test(cl(shName)))shName='';
+  var shImg='';
+  var shIms=shWrap.querySelectorAll('.item_img img,img');
+  for(var si1=0;si1<shIms.length;si1++){var shSrc=goodSrc(shIms[si1]);if(shSrc){shImg=shSrc;break;}}
+  var shDollarEl=shWrap.querySelector('.item_price .dollar');
+  var shWonEl=shWrap.querySelector('.item_price .won');
+  var shUsd=shDollarEl?cl(shDollarEl.textContent||''):'';
+  var shWon=shWonEl?cl(shWonEl.textContent||''):'';
+  if(!shUsd&&!shWon){var shPm=shFlat.match(/(?:US\$|USD|\$)\s*[0-9][0-9,.]*|[0-9,]{3,}\s*원/);if(shPm){shUsd=shPm[0];}}
+  var shDateEl=shWrap.querySelector('.item_date');
+  var shDate=shDateEl?cl(flatText(shDateEl).replace(/\s+/g,' ')):'';
+  var shBranchEl=shWrap.querySelector('.prd_label_branch');
+  var shBranch=shBranchEl?cl(shBranchEl.textContent||''):'';
+  var shEventEl=shWrap.querySelector('.item_event');
+  var shEvent=shEventEl?cl(shEventEl.textContent||''):'';
+  if(shEvent.length>30||!knownStatusRe.test(shEvent.replace(/\s+/g,'')))shEvent='';
+  if(!shName&&!shUsd&&!shWon)continue;
+  var shOff=!!(shEl.closest&&shEl.closest('.offline_content'));
+  var shOn=!!(shEl.closest&&shEl.closest('.online_content'));
+  var shCh=shOff?'오프라인':(shOn?'온라인':'');
+  var shKey=shNo||(shName+'|'+shUsd+'|'+shWon+'|'+shDate);
+  if(shSeen[shKey])continue;shSeen[shKey]=1;
+  var shLines=[];
+  if(shNo)shLines.push('주문번호 '+shNo);
+  var shNumBox=shWrap.querySelector('.item_number');
+  if(shNumBox){
+    var shNL=flatText(shNumBox).split('\n');
+    for(var si2=0;si2<shNL.length&&si2<6;si2++){var shL=cl(shNL[si2]);if(shL&&shL!==shNo&&shL.indexOf(shNo)<0&&shLines.indexOf(shL)<0)shLines.push(shL);}
+  }
+  if(shName)shLines.push(shName);
+  if(shUsd)shLines.push(shUsd);
+  if(shWon)shLines.push(shWon);
+  if(shDate)shLines.push(shDate);
+  if(shBranch)shLines.push(shBranch);
+  if(shEvent)shLines.push(shEvent);
+  if(shCh)shLines.push(shCh);
+  var shMeta=[];
+  if(shNo)shMeta.push('주문번호 '+shNo);
+  if(shDate)shMeta.push(shDate);
+  if(shBranch)shMeta.push('수령장소 '+shBranch);
+  if(shCh)shMeta.push(shCh);
+  shCards.push({name:shName,img:shImg,link:prodLink(shEl),meta:shMeta.join(' | '),text:shLines.join('\n'),hi:!!shImg});
+}
+if(shItems.length)shDiag='신라 order_item×'+shItems.length+'→'+shCards.length;
+var accDiag=(accEls.length?('dl×'+accEls.length+'['+accD.join(', ')+']'):'')+(lcDiag?(accEls.length?' | ':'')+lcDiag:'')+(shDiag?(accEls.length||lcDiag?' | ':'')+shDiag:'');
 var cards=[],seen={},domHint='',kidsDiag='';
 if(sCards.length>0){cards=sCards;domHint='li.frmSel×'+sCards.length;}
 else if(aCards.length>0){cards=aCards;domHint='dl.accordion×'+aCards.length;}
 else if(lcCards.length>0){cards=lcCards;domHint='section×'+lcCards.length;}
+else if(shCards.length>0){cards=shCards;domHint='신라 order_item×'+shCards.length;}
 else{
 var all=document.querySelectorAll('li,article,tr,div,section');
 for(var i=0;i<all.length&&cards.length<300;i++){
@@ -1202,6 +1288,7 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
         return when {
             c.isBlank() -> 0
             c.contains("인도장도착") || c.contains("수령대기") || c.contains("인도준비") || c.contains("출국대기") ||
+                c.contains("인도가능") ||
                 c.contains("상품미인도") || c.contains("미인도반입") -> 3
             c.contains("운송중") || c.contains("배송중") || c.contains("상품준비") || c.contains("상품이동중") -> 2
             else -> 1

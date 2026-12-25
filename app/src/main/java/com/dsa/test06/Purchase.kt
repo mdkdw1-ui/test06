@@ -39,6 +39,7 @@ data class Purchase(
         if (st.contains("미수령") || st.contains("미인도") || st.contains("수령전") ||
             st.contains("수령예정") || st.contains("수령대기") ||
             st.contains("인도예정") || st.contains("인도대기") || st.contains("인도준비") ||
+            st.contains("인도가능") ||
             st.contains("인도장도착") || st.contains("운송중") || st.contains("배송중") ||
             st.contains("상품준비") || st.contains("상품이동중") || st.contains("주문완료") || st.contains("결제완료")) return false
         return st.contains("수령완료") || st.contains("인도완료") || st.contains("교환완료") ||

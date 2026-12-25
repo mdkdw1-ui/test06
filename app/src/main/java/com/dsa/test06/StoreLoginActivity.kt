@@ -302,6 +302,7 @@ class StoreLoginActivity : AppCompatActivity() {
         val urlLooksOrder = when (storeName) {
             "롯데면세점" -> OrderTabs.isLotteOrderUrl(url)
             "신세계면세점" -> OrderTabs.isShinsegaeOrderUrl(url)
+            "신라면세점" -> OrderTabs.isShillaOrderUrl(url)
             else -> listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
                 .any { lowerUrl.contains(it) }
         }
@@ -311,8 +312,12 @@ class StoreLoginActivity : AppCompatActivity() {
         // 온라인 탭이 비어 가격이 없어도 온라인/오프라인 탭이 있으면 수집한다
         // (오프라인 탭에 실제 구매가 많은 화면)
         val hasTabs = text.contains("온라인") && text.contains("오프라인")
-        if (hasOrderWord && (urlLooksOrder || text.contains("주문번호")) &&
-            (hasPrice || hasTabs || text.contains("면세품"))) {
+        // v1.33: 신라면세점은 확인된 주문내역 주소(/myshilla/order)에 닿으면 주문이 0건이거나
+        //        가격 표기가 없어도 바로 읽는다 (빈 화면도 '총 0건'인지 화면으로 판단).
+        val shillaOrderPage = storeName == "신라면세점" && OrderTabs.isShillaOrderUrl(url)
+        if (shillaOrderPage ||
+            (hasOrderWord && (urlLooksOrder || text.contains("주문번호")) &&
+                (hasPrice || hasTabs || text.contains("면세품")))) {
             if (url !in autoExtractedUrls) {
                 autoExtractedUrls.add(url)
                 autoExtractRetries = 0
