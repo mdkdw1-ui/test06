@@ -20,9 +20,53 @@ object ImportParser {
     private val krwRe = Regex("([0-9][0-9,]{2,})\\s*원")
     private val krwWonRe = Regex("(?:₩|KRW)\\s*([0-9][0-9,]{2,})", RegexOption.IGNORE_CASE)
     private val dateRe = Regex("(20\\d{2})[-./년]\\s*(\\d{1,2})[-./월]\\s*(\\d{1,2})")
-    private val flightRe = Regex("\\b([A-Z]{2}\\d{3,4})\\b")
+    // v1.36: "MU268"·"MU 268"·"7C101" 같은 편명도 잡는다(공백은 flightOf 에서 뗀다)
+    private val flightRe = Regex("\\b([A-Z][A-Z0-9]\\s?\\d{3,4})\\b")
     // v1.31: 롯데 모바일 출입국정보 라벨은 "출국정보"(값 예: "16:05 / MU268 / 인천공항 T1")
-    private val timeRe = Regex("(?:출발|탑승|출국\\s*시간|출국\\s*정보|출국\\s*일시)[^0-9]{0,8}([01]?\\d|2[0-3]):([0-5]\\d)")
+    // v1.36: 출국시각·비행시간·탑승시각 라벨도 받는다
+    private val timeRe = Regex("(?:출발|탑승|출국\\s*시간|출국\\s*정보|출국\\s*일시|출국\\s*시각|비행\\s*시간|항공\\s*편\\s*시간)[^0-9]{0,8}([01]?\\d|2[0-3]):([0-5]\\d)")
+
+    /** 편명에서 공백을 떼고 돌려준다. 없으면 "". */
+    private fun flightOf(text: String): String =
+        flightRe.find(text)?.groupValues?.get(1)?.replace(" ", "") ?: ""
+
+    /**
+     * v1.36: 영수증 OCR·텍스트 붙여넣기 정규화.
+     *  - 전각 문자·전각 공백을 반각으로 바꾼다(：＄￦０-９Ａ-Ｚ 등)
+     *  - 전각 ￥·￦ 는 ₩ 로 맞춰 원화 가격 인식에 걸리게 한다
+     *  - \r\n·\r·탭을 정리한다
+     */
+    fun normalizeReceiptText(input: String): String {
+        if (input.isEmpty()) return input
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            val c = when (ch) {
+                '\u00A0', '\u3000' -> ' '
+                '\uFF04' -> '$'
+                '\uFFE5', '\uFFE6' -> '₩'
+                '：' -> ':'
+                '，' -> ','
+                '．' -> '.'
+                '／' -> '/'
+                '－' -> '-'
+                '（' -> '('
+                '）' -> ')'
+                '＊' -> '*'
+                '～' -> '~'
+                '＋' -> '+'
+                '＃' -> '#'
+                '％' -> '%'
+                else -> when (ch) {
+                    in '\uFF10'..'\uFF19' -> '0' + (ch - '\uFF10')
+                    in '\uFF21'..'\uFF3A' -> 'A' + (ch - '\uFF21')
+                    in '\uFF41'..'\uFF5A' -> 'a' + (ch - '\uFF41')
+                    else -> ch
+                }
+            }
+            sb.append(c)
+        }
+        return sb.toString().replace("\r\n", "\n").replace('\r', '\n').replace('\t', ' ')
+    }
 
     // 받은/끝난 상태를 먼저 본다 (주문완료와 같이 적힌 카드에서 완료를 놓치지 않게)
     // "인도장 도착"·"운송중"·"상품준비중"은 아직 받지 않은 진행 상태다.
@@ -319,7 +363,8 @@ object ImportParser {
         text: String, storeHint: String = "", channelHint: String = "",
         forceChannel: Boolean = false
     ): List<Purchase> {
-        val full = text.substringAfter("===FULL===", text)
+        val raw = normalizeReceiptText(text)
+        val full = raw.substringAfter("===FULL===", raw)
         val store = detectStore(full, storeHint)
         // 웹 주문내역에서 가져온 건은 기본 온라인으로 본다 (호출 쪽 hint)
         // 탭 기준으로 읽은 경우 전체 텍스트의 탭 라벨(온라인/오프라인 동시 표기)에
@@ -332,14 +377,14 @@ object ImportParser {
             orderNo = "",
             pickupDate = labeledDate(full, PICKUP_DATE_LABELS) ?: "",
             purchaseDate = labeledDate(full, listOf("주문일", "주문일자", "구매일", "결제일")) ?: "",
-            flight = flightRe.find(full)?.groupValues?.get(1) ?: "",
+            flight = flightOf(full),
             location = "",
             departureTime = findDepartureTime(full),
             forceChannel = forceChannel
         )
 
-        if (text.contains("===ITEM===")) {
-            val blocks = text.substringBefore("===FULL===")
+        if (raw.contains("===ITEM===")) {
+            val blocks = raw.substringBefore("===FULL===")
                 .split("===ITEM===").map { it.trim() }.filter { it.isNotBlank() }
             val items = dedupe(blocks.mapNotNull { parseBlock(it, ctx) }).filterNot { isJunkItem(it) }
             val named = items.count { it.name.isNotBlank() && !it.name.endsWith("구매") }
@@ -352,7 +397,10 @@ object ImportParser {
         return parsePlain(full, ctx).filterNot { isJunkItem(it) }
     }
 
-    private val PICKUP_DATE_LABELS = listOf("출국일", "출국정보", "수령일", "수령예정일", "인도일", "인도예정일")
+    private val PICKUP_DATE_LABELS = listOf(
+        "출국일", "출국일자", "출국예정일", "출국일시", "출국정보", "탑승일", "탑승일시",
+        "수령일", "수령예정일", "인도일", "인도예정일"
+    )
     private val PURCHASE_DATE_LABELS = listOf("주문일", "주문일자", "구매일", "결제일")
 
     private data class Context(
@@ -441,7 +489,7 @@ object ImportParser {
             priceKrw = krw,
             pickupDate = pickupDate,
             purchaseDate = purchaseDate,
-            flightNo = flightRe.find(metaBody)?.groupValues?.get(1) ?: ctx.flight,
+            flightNo = flightOf(metaBody).ifBlank { ctx.flight },
             location = findLocation(metaBody).ifBlank { ctx.location },
             status = detectStatus(metaBody),
             departureTime = findDepartureTime(metaBody).ifBlank { ctx.departureTime },
@@ -456,18 +504,37 @@ object ImportParser {
         val lines = text.lines().map { it.trim() }
         val items = mutableListOf<Purchase>()
 
-        // USD 가격 줄이 기준, 없으면 원화 가격 줄이 기준
+        // USD 가격 줄이 기준, 없으면 원화 가격 줄(원·₩)이 기준
         var anchors = lines.indices.filter { usdRe.containsMatchIn(lines[it]) && !isTotalLine(lines[it]) }
         val useUsd = anchors.isNotEmpty()
-        if (!useUsd) anchors = lines.indices.filter { krwRe.containsMatchIn(lines[it]) && !isTotalLine(lines[it]) }
+        if (!useUsd) anchors = lines.indices.filter {
+            (krwRe.containsMatchIn(lines[it]) || krwWonRe.containsMatchIn(lines[it])) && !isTotalLine(lines[it])
+        }
+        // v1.36: 영수증처럼 "상품명 / 가격 / 상품명 / 가격"이 붙어 있는 글에서
+        //   앞 상품 이름·가격이 뒤 상품에 섞이지 않도록 상품명 줄과 이미 쓴 이름을 기억한다.
+        val strippedLines = lines.map {
+            cleanName(it.replace(usdRe, " ").replace(krwRe, " ").replace(krwWonRe, " "))
+        }
+        val nameBearing = lines.indices.filter { nameScore(strippedLines[it]) > 0 }.toSet()
+        val usedNameLines = mutableSetOf<Int>()
 
         for (idx in anchors) {
             val line = lines[idx]
-            val window = lines.subList(maxOf(0, idx - 10), minOf(lines.size, idx + 8))
+            val windowStart = maxOf(0, idx - 10)
+            val window = lines.subList(windowStart, minOf(lines.size, idx + 8))
             val windowText = window.joinToString("\n")
             // 가격은 가까운 줄에서만 (옆 상품 가격이 섞이지 않게)
-            val priceText = lines.subList(maxOf(0, idx - 3), minOf(lines.size, idx + 4))
-                .joinToString("\n")
+            val prevAnchor = anchors.lastOrNull { it < idx }
+            val nextAnchor = anchors.firstOrNull { it > idx }
+            var priceStart = maxOf(0, idx - 3)
+            var priceEnd = minOf(lines.size, idx + 4)
+            if (prevAnchor != null && prevAnchor > priceStart && nameBearing.any { it in (prevAnchor + 1) until idx }) {
+                priceStart = prevAnchor + 1
+            }
+            if (nextAnchor != null && nextAnchor < priceEnd && nameBearing.any { it in (idx + 1) until nextAnchor }) {
+                priceEnd = nextAnchor
+            }
+            val priceText = lines.subList(priceStart, priceEnd).joinToString("\n")
             val (saleUsd, listUsd) = if (useUsd) usdPrices(priceText) else 0.0 to 0.0
             // 정가 줄(더 큰 금액만 있는 줄)은 할인가 줄에서 한 건으로 만든다
             if (useUsd) {
@@ -482,7 +549,12 @@ object ImportParser {
 
             var brand = Regex("(?:브랜드|BRAND)[:\\s]*([^\\n|/]{1,30})", RegexOption.IGNORE_CASE)
                 .find(windowText)?.groupValues?.get(1)?.trim() ?: ""
-            var name = bestNameLine(window, idx - maxOf(0, idx - 10)) ?: continue
+            val pick = bestNamePick(
+                window, idx - windowStart,
+                usedNameLines.map { it - windowStart }.toSet()
+            ) ?: continue
+            usedNameLines.add(windowStart + pick.index)
+            var name = pick.name
             val bracket = Regex("^\\[([^\\]]{1,30})\\]\\s*(.+)$").find(name)
             if (bracket != null) {
                 if (brand.isBlank()) brand = bracket.groupValues[1].trim()
@@ -505,7 +577,7 @@ object ImportParser {
                     ?: firstDate(windowText).takeIf { it.isNotBlank() && it != purchaseDate }
                     ?: ctx.pickupDate,
                 purchaseDate = purchaseDate,
-                flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
+                flightNo = flightOf(windowText).ifBlank { ctx.flight },
                 location = findLocation(windowText).ifBlank { ctx.location },
                 status = detectStatus(windowText),
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime },
@@ -577,7 +649,7 @@ object ImportParser {
                     ?: firstDate(windowText).takeIf { it.isNotBlank() && it != purchaseDate }
                     ?: ctx.pickupDate,
                 purchaseDate = purchaseDate,
-                flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
+                flightNo = flightOf(windowText).ifBlank { ctx.flight },
                 location = findLocation(windowText).ifBlank { ctx.location },
                 status = windowStatus,
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime },
@@ -656,11 +728,11 @@ object ImportParser {
             .find(text)?.groupValues?.get(1)
             ?: Regex("\\b([A-Z]{1,3}\\d{8,})\\b").find(text)?.groupValues?.get(1) ?: ""
 
-    /** 교환권/인도번호. 신세계 오프라인·출국장 주문에 붙는 번호를 뽑는다. */
+    /** 교환권/인도번호. 신세계 오프라인·출국장 주문과 영수증에 붙는 번호를 뽑는다. */
     private fun findVoucherNo(text: String): String {
-        Regex("(?:교환권\\s*번호|교환권\\s*No\\.?|인도\\s*번호|픽업\\s*번호)[:\\s]*([A-Za-z0-9-]{4,})", RegexOption.IGNORE_CASE)
+        Regex("(?:e?-?\\s*교환권\\s*번호|교환권\\s*No\\.?|인도\\s*번호|인도\\s*No\\.?|픽업\\s*번호|수령\\s*번호)[:\\s]*([A-Za-z0-9-]{4,})", RegexOption.IGNORE_CASE)
             .find(text)?.let { return it.groupValues[1].trim('-') }
-        Regex("교환권[^0-9A-Za-z]{0,10}([A-Z0-9][A-Z0-9-]{5,})", RegexOption.IGNORE_CASE)
+        Regex("(?:교환권|인도번호)[^0-9A-Za-z]{0,10}([A-Z0-9][A-Z0-9-]{5,})", RegexOption.IGNORE_CASE)
             .find(text)?.let { return it.groupValues[1].trim('-') }
         return ""
     }
@@ -684,8 +756,21 @@ object ImportParser {
     )
 
     private fun findDepartureTime(text: String): String {
-        val m = timeRe.find(text) ?: return ""
-        return m.groupValues[1].padStart(2, '0') + ":" + m.groupValues[2]
+        timeRe.find(text)?.let {
+            return it.groupValues[1].padStart(2, '0') + ":" + it.groupValues[2]
+        }
+        // "출국일시 2027-02-15 16:05" 처럼 라벨 바로 뒤에 날짜가 먼저 오는 경우
+        Regex("(?:출국\\s*일시|출국\\s*일자|탑승\\s*일시|탑승\\s*일자|출국\\s*예정일)[^\\n]{0,40}?\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b")
+            .find(text)?.let { return it.groupValues[1].padStart(2, '0') + ":" + it.groupValues[2] }
+        // 편명이 있는 줄의 시간(예: "2027-02-15 16:05 KE703")
+        for (line in text.lines()) {
+            if (flightRe.containsMatchIn(line)) {
+                Regex("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b").find(line)?.let {
+                    return it.groupValues[1].padStart(2, '0') + ":" + it.groupValues[2]
+                }
+            }
+        }
+        return ""
     }
 
     private fun cleanImageUrl(raw: String, store: String = ""): String {
@@ -722,7 +807,14 @@ object ImportParser {
 
     // ---------- 상품명 후보 ----------
 
-    private fun cleanName(s: String): String = s.replace(Regex("\\s+"), " ").trim(' ', '-', ':', '|')
+    // v1.36: 영수증 OCR 줄 앞의 "상품명:"·"품명"·"상품" 같은 라벨과 글머리 기호를 뗀다
+    private val nameLabelPrefix = Regex("^(?:상품\\s*명|품\\s*명|상품\\s*이름|제품\\s*명|품\\s*목\\s*명?|상품(?=\\s|:))\\s*:?\\s*")
+    private val bulletPrefix = Regex("^[*·•▪▶>]\\s*")
+
+    private fun cleanName(s: String): String {
+        val t = s.replace(Regex("\\s+"), " ").trim(' ', '-', ':', '|').replace(bulletPrefix, "")
+        return t.replace(nameLabelPrefix, "").trim(' ', '-', ':', '|')
+    }
 
     private fun isTotalLine(line: String): Boolean =
         listOf("합계", "총액", "총금액", "결제금액", "TOTAL", "소계", "총 결제")
@@ -735,6 +827,10 @@ object ImportParser {
         val t = cleanName(name)
         if (t.length < 2 || t.length > 90) return true
         if (isUiTextName(t)) return true
+        // v1.36: 영수증 머리글·안내 문구는 상품명이 아니다
+        if (t.contains("영수증") || t.contains("면세한도") || t.contains("고객센터")) return true
+        if (t.contains("안내") && (t.contains("인도장") || t.contains("수령") || t.contains("면세품"))) return true
+        if (stores.any { t.startsWith(it) } && (t.contains("인도장") || t.contains("주문내역") || t.contains("면세품"))) return true
         // "최종 결제금액", "합계 $120" 같은 금액 요약 줄은 상품명이 아니다 (v1.31)
         if (isTotalLine(t)) return true
         // v1.32: "주문내역 총 1건" 같은 목록 머리글 줄은 상품명이 아니다
@@ -783,6 +879,24 @@ object ImportParser {
                 s -= if (dist > 0) dist * 2 else -dist / 3
             }
             if (s > bestScore) { bestScore = s; best = stripped }
+        }
+        return best
+    }
+
+    /** v1.36: 상품명 후보와 그 줄 위치. 이미 다른 상품 가격에 쓴 이름 줄은 exclude 로 건너뛴다. */
+    private data class NamePick(val index: Int, val name: String, val score: Int)
+
+    private fun bestNamePick(lines: List<String>, anchorIdx: Int, exclude: Set<Int>): NamePick? {
+        var best: NamePick? = null
+        for ((i, line) in lines.withIndex()) {
+            if (i in exclude) continue
+            val stripped = cleanName(line.replace(usdRe, " ").replace(krwRe, " ").replace(krwWonRe, " "))
+            var s = nameScore(stripped)
+            if (s > 0 && anchorIdx >= 0) {
+                val dist = i - anchorIdx
+                s -= if (dist > 0) dist * 2 else -dist / 3
+            }
+            if (s > 0 && (best == null || s > best.score)) best = NamePick(i, stripped, s)
         }
         return best
     }

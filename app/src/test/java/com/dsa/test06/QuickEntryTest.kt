@@ -268,6 +268,64 @@ class QuickEntryTest {
         assertTrue(queries.any { it.contains("토니모리") })
     }
 
+    // ---- v1.36: 최근 입력·품목 자동완성 제안 ----
+
+    @Test
+    fun itemSuggestionsPreferRecentMatchesAndSkipUiOrPlaceholderNames() {
+        val list = listOf(
+            Purchase(name = "설화수 윤조에센스 50ml", brand = "설화수", option = "50ml"),
+            Purchase(name = "전자영수증 / 교환권 보기"),
+            Purchase(name = "롯데면세점 주문 #2609650000000001 (인도완료)"),
+            Purchase(name = "   "),
+            Purchase(name = "라네즈 립 마스크", brand = "라네즈"),
+            Purchase(name = "설화수 윤조에센스 50ml", brand = "설화수", option = "50ml"), // 중복
+            Purchase(name = "설화수 자음생세럼")
+        )
+        // 빈 검색어: 최근 입력 순(뒤쪽부터), 중복·UI 문구·placeholder·빈 이름 제외
+        assertEquals(
+            listOf("설화수 자음생세럼", "설화수 윤조에센스 50ml", "라네즈 립 마스크"),
+            QuickEntry.recentItemNames(list, 8)
+        )
+        assertEquals(
+            listOf("설화수 자음생세럼", "설화수 윤조에센스 50ml"),
+            QuickEntry.itemSuggestions(list, "설화수")
+        )
+        assertEquals(listOf("설화수 윤조에센스 50ml"), QuickEntry.itemSuggestions(list, "윤조"))
+        // 이미 이름을 완전히 입력했으면 같은 이름은 제안에서 뺀다
+        assertTrue(QuickEntry.itemSuggestions(list, "설화수 윤조에센스 50ml").isEmpty())
+        assertEquals(listOf("라네즈 립 마스크"), QuickEntry.itemSuggestions(list, "립 마스크", 1))
+        assertTrue(QuickEntry.itemSuggestions(list, "없는상품").isEmpty())
+        // 가장 최근 같은 이름의 기록 → 브랜드·옵션 자동 채움
+        val prior = QuickEntry.findPrior(list, "설화수 윤조에센스 50ml")!!
+        assertEquals("설화수", prior.brand)
+        assertEquals("50ml", prior.option)
+        assertNull(QuickEntry.findPrior(list, "없는상품"))
+    }
+
+    // ---- v1.36 디자인·편의 연결 가드 ----
+
+    @Test
+    fun v136DesignAndUxWiringIsPresent() {
+        val main = repoFile("app/src/main/res/layout/activity_main.xml").readText()
+        assertTrue(main.contains("heroStoreBadges"))
+        assertTrue(main.contains("departureFilterGroup"))
+        assertTrue(main.contains("@color/pink"))
+        val dialog = repoFile("app/src/main/res/layout/dialog_quick_entry.xml").readText()
+        assertTrue(dialog.contains("quickSuggestGroup"))
+        assertTrue(dialog.contains("quickThumbButton"))
+        val colors = repoFile("app/src/main/res/values/colors.xml").readText()
+        assertTrue(colors.contains("#F472B6"))
+        val mainKt = repoFile("app/src/main/java/com/dsa/test06/MainActivity.kt").readText()
+        listOf(
+            "heroStoreBadges", "departureFilterGroup", "quickSuggestGroup", "quickThumbButton",
+            "Snackbar", "되돌리기", "Undo.", "BackupMerge", "force = true", "최근 입력순",
+            "buildDepartureFilterChips", "renderNameSuggestions", "retryThumb", "bg_pill_store"
+        ).forEach { assertTrue("v1.36 연결 누락: $it", mainKt.contains(it)) }
+        // 로그인·자동동기화는 여전히 없다
+        assertFalse(mainKt.contains("StoreLoginActivity"))
+        assertFalse(mainKt.contains("로그인"))
+    }
+
     // ---- 로그인·자동 동기화 진입점 완전 제거 (리소스/화면 가드) ----
 
     private fun repoFile(rel: String): java.io.File {

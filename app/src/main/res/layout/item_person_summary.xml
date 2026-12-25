@@ -6,12 +6,12 @@
     android:background="@drawable/bg_tile_selector"
     android:clickable="true"
     android:focusable="true"
-    android:minWidth="148dp"
+    android:minWidth="154dp"
     android:orientation="vertical"
-    android:paddingStart="14dp"
-    android:paddingTop="10dp"
-    android:paddingEnd="14dp"
-    android:paddingBottom="10dp">
+    android:paddingStart="15dp"
+    android:paddingTop="11dp"
+    android:paddingEnd="15dp"
+    android:paddingBottom="11dp">
 
     <TextView
         android:id="@+id/tilePersonName"
@@ -20,6 +20,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="사람"
+        android:letterSpacing="0.02"
         android:textColor="@color/text_primary"
         android:textSize="13sp"
         android:textStyle="bold" />
@@ -33,7 +34,7 @@
         android:singleLine="true"
         android:text="0건"
         android:textColor="@color/gold_bright"
-        android:textSize="27sp"
+        android:textSize="28sp"
         android:textStyle="bold" />
 
     <!-- 면세점별 미수령 개수 (0건인 면세점은 숨김). 한 줄로 넉넉하게 보여준다 -->

@@ -157,29 +157,53 @@ object ThumbLoader {
         } catch (e: Exception) { }
     }
 
+    /** v1.36: 상품명 키의 매핑·실패 기억을 지운다(썸네일 다시 찾기용). */
+    private fun clearMapping(ctx: Context, key: String) {
+        if (key.isBlank()) return
+        try {
+            prefs(ctx).edit().remove("m|" + key).remove("n|" + key).apply()
+        } catch (e: Exception) { }
+    }
+
     // ---------- 저장 직후 자동 검색 (v1.35 수기·영수증·수정) ----------
 
     /**
      * 저장 직후 백그라운드로 네이버 모바일 이미지 검색 폴백을 돌려 썸네일 매핑을 채운다.
      * 목록에 보이는 load()와 같은 검색 함수·같은 캐시를 쓰므로, 다음 화면 갱신 때 바로 썸네일이 뜬다.
      * 검색어에는 상품명·브랜드만 보낸다(개인정보 미전송).
+     *
+     * v1.36 force=true: 사용자가 '썸네일 다시 찾기'를 누른 경우.
+     *  - 캐시된 매핑·실패 기억을 지우고 다시 검색한다.
+     *  - 이전에 보여주던 썸네일(exclude)은 건너뛰고 다른 후보를 먼저 고른다(없으면 원래 결과 유지).
      */
     fun prefetch(
         context: Context, name: String, brand: String = "",
         imageUrl: String = "", productUrl: String = "", store: String = "",
-        onFound: (() -> Unit)? = null
+        force: Boolean = false, onFound: (() -> Unit)? = null
     ) {
         val ctx = context.applicationContext
-        if (!ThumbSearch.needsAutoSearch(name, brand, imageUrl, productUrl)) return
+        if (!force && !ThumbSearch.needsAutoSearch(name, brand, imageUrl, productUrl)) return
         val key = ThumbSearch.productKey(name, brand)
         if (key.isBlank()) return
-        if (cachedMapping(ctx, key).isNotBlank()) return
-        if (negativeHit(ctx, key)) return
+        val previous = cachedMapping(ctx, key)
+        if (force) {
+            clearMapping(ctx, key)
+            searching.remove(key)
+        } else {
+            if (previous.isNotBlank()) return
+            if (negativeHit(ctx, key)) return
+        }
         if (!searching.add(key)) return
         pool.execute {
             var found = ""
             try {
-                found = searchThumb(name, brand)
+                if (force && previous.isNotBlank()) {
+                    found = searchThumb(name, brand, excludeThumb = previous)
+                    // 다른 후보가 없으면 기존 썸네일이라도 유지한다
+                    if (found.isBlank()) found = searchThumb(name, brand)
+                } else {
+                    found = searchThumb(name, brand)
+                }
                 if (found.isNotBlank()) saveMapping(ctx, key, found) else saveNegative(ctx, key)
             } catch (e: Exception) {
                 if (found.isBlank()) saveNegative(ctx, key)
@@ -193,12 +217,12 @@ object ThumbLoader {
     // ---------- 네트워크 ----------
 
     /** 상품명만으로 썸네일 검색. 네이버 모바일 이미지 검색 결과에서 상품명과 가장 잘 맞는 이미지를 고른다. */
-    private fun searchThumb(name: String, brand: String): String {
+    private fun searchThumb(name: String, brand: String, excludeThumb: String = ""): String {
         for (q in ThumbSearch.queryCandidates(name, brand)) {
             val html = fetchText(ThumbSearch.naverSearchUrl(q), maxBytes = 500_000) ?: continue
             val items = ThumbSearch.parseNaverItems(html)
             if (items.isEmpty()) continue
-            val pick = ThumbSearch.pickBest(items, name) ?: continue
+            val pick = ThumbSearch.pickBest(items, name, excludeThumb) ?: continue
             val thumb = ThumbSearch.resolveUrl(pick.thumb, "https://search.pstatic.net")
             if (thumb.isNotBlank()) return thumb
         }

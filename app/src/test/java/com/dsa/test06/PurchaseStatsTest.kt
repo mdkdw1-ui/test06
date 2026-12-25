@@ -323,4 +323,43 @@ class PurchaseStatsTest {
         // 미수령 + 지난 내역 = 전체 데이터(내부 데이터는 그대로 보존)
         assertEquals(items.size, main.size + history.size)
     }
+
+    // ---- v1.36: 정렬 · 출국일 빠른 필터 ----
+
+    @Test
+    fun sortForModeSupportsPickupPurchasePriceAndRecentInput() {
+        val a = Purchase(name = "a", pickupDate = "2026-12-28", flightNo = "MU268", purchaseDate = "2026-12-20", priceUsd = 10.0)
+        val b = Purchase(name = "b", pickupDate = "2026-12-25", flightNo = "KE703", purchaseDate = "2026-12-22", priceUsd = 50.0)
+        val c = Purchase(name = "c", pickupDate = "", flightNo = "", purchaseDate = "2026-12-21", priceUsd = 30.0)
+        val d = Purchase(name = "d", pickupDate = "2026-12-20", flightNo = "CZ318", purchaseDate = "2026-12-19", priceUsd = 5.0)
+        val list = listOf(a, b, c, d)
+        // 수령일순: 오늘 → 미래 → 지난 → 미정
+        assertEquals(listOf("b", "a", "d", "c"), PurchaseStats.sortForMode(list, PurchaseStats.SORT_PICKUP, today).map { it.name })
+        assertEquals(listOf("b", "c", "a", "d"), PurchaseStats.sortForMode(list, PurchaseStats.SORT_PURCHASE, today).map { it.name })
+        assertEquals(listOf("b", "c", "a", "d"), PurchaseStats.sortForMode(list, PurchaseStats.SORT_PRICE, today).map { it.name })
+        // 최근 입력순: 목록 뒤쪽(맨 나중에 추가)부터
+        assertEquals(listOf("d", "c", "b", "a"), PurchaseStats.sortForMode(list, PurchaseStats.SORT_RECENT, today).map { it.name })
+    }
+
+    @Test
+    fun departureFilterOptionsListFutureSoonestFirstThenRecentPastWithCounts() {
+        val items = listOf(
+            Purchase(name = "a", pickupDate = "2026-12-25", flightNo = "KE703"),
+            Purchase(name = "b", pickupDate = "2026-12-25", flightNo = "KE703"),
+            Purchase(name = "c", pickupDate = "2026-12-28", flightNo = "MU268"),
+            Purchase(name = "d", pickupDate = "2026-12-20", flightNo = "CZ318"),
+            Purchase(name = "e", pickupDate = ""),
+            Purchase(name = "f", pickupDate = "bad-date", flightNo = "XX999")
+        )
+        val opts = PurchaseStats.departureFilterOptions(items, today, 6)
+        assertEquals(3, opts.size)
+        assertEquals("2026-12-25|KE703", opts[0].key)
+        assertEquals(2, opts[0].count)
+        assertEquals("12/25 KE703 · 2건 · D-DAY", opts[0].label())
+        assertEquals("2026-12-28|MU268", opts[1].key)
+        assertEquals("12/28 MU268 · 1건 · D-3", opts[1].label())
+        assertEquals("12/20 CZ318 · 1건 · D+5", opts[2].label())
+        assertEquals(1, PurchaseStats.departureFilterOptions(items, today, 1).size)
+        assertEquals(true, PurchaseStats.departureFilterOptions(emptyList(), today).isEmpty())
+    }
 }

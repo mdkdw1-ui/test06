@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.App" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/gold</item>
-        <item name="colorOnPrimary">#1B1407</item>
-        <item name="colorPrimaryContainer">#3A2E14</item>
-        <item name="colorOnPrimaryContainer">@color/gold_bright</item>
-        <item name="colorSecondary">@color/gold</item>
-        <item name="colorOnSecondary">#1B1407</item>
-        <item name="colorSecondaryContainer">#2A3E63</item>
+        <item name="colorPrimary">@color/pink</item>
+        <item name="colorOnPrimary">@color/on_pink</item>
+        <item name="colorPrimaryContainer">#5A1A46</item>
+        <item name="colorOnPrimaryContainer">@color/pink_soft</item>
+        <item name="colorSecondary">@color/pink_bright</item>
+        <item name="colorOnSecondary">@color/on_pink</item>
+        <item name="colorSecondaryContainer">#3A2350</item>
         <item name="colorOnSecondaryContainer">@color/text_primary</item>
         <item name="colorSurface">@color/surface</item>
         <item name="colorOnSurface">@color/text_primary</item>
@@ -16,17 +16,17 @@
         <item name="colorOutline">@color/stroke</item>
         <item name="android:colorBackground">@color/navy_bg</item>
         <item name="android:windowBackground">@drawable/bg_app</item>
-        <item name="android:statusBarColor">#0A1120</item>
-        <item name="android:navigationBarColor">#0A1120</item>
+        <item name="android:statusBarColor">#0D0B18</item>
+        <item name="android:navigationBarColor">#0D0B18</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
         <item name="android:textColorHint">@color/text_muted</item>
-        <item name="android:colorAccent">@color/gold</item>
+        <item name="android:colorAccent">@color/pink</item>
         <item name="colorControlNormal">@color/text_secondary</item>
-        <item name="colorControlActivated">@color/gold</item>
+        <item name="colorControlActivated">@color/pink</item>
         <item name="android:colorControlNormal">@color/text_secondary</item>
-        <item name="android:colorControlActivated">@color/gold</item>
+        <item name="android:colorControlActivated">@color/pink</item>
         <item name="colorError">@color/danger_red</item>
     </style>
 
@@ -58,14 +58,15 @@
         <item name="android:textSize">12sp</item>
     </style>
 
-    <!-- v1.35 초간편 입력 폼 구역 라벨 -->
+    <!-- v1.35 초간편 입력 폼 구역 라벨 (v1.36 핑크 포인트) -->
     <style name="QuickLabel">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">12dp</item>
         <item name="android:layout_marginBottom">4dp</item>
-        <item name="android:textColor">@color/gold</item>
+        <item name="android:textColor">@color/pink_bright</item>
         <item name="android:textSize">12sp</item>
         <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.02</item>
     </style>
 </resources>

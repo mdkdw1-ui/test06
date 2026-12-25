@@ -115,31 +115,30 @@
                                 android:visibility="gone" />
                         </LinearLayout>
 
-                        <!-- 면세점별 미수령 개수 (0건 면세점은 생략) -->
-                        <TextView
-                            android:id="@+id/heroStores"
-                            android:layout_width="wrap_content"
+                        <!-- 면세점별 미수령 배지 (0건 면세점은 생략, v1.36 개별 핑크 배지) -->
+                        <HorizontalScrollView
+                            android:id="@+id/heroStoreScroll"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:background="@drawable/bg_pill_neutral"
-                            android:lineSpacingExtra="2dp"
-                            android:maxLines="3"
-                            android:paddingStart="11dp"
-                            android:paddingTop="5dp"
-                            android:paddingEnd="11dp"
-                            android:paddingBottom="5dp"
-                            android:text="면세점별  신세계 3 · 롯데 1"
-                            android:textColor="@color/gold_bright"
-                            android:textSize="13sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
+                            android:clipToPadding="false"
+                            android:scrollbars="none"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:id="@+id/heroStoreBadges"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="14dp"
+                            android:letterSpacing="0.02"
                             android:text="사람별 챙길 면세품 · 면세점별 미수령 · 출국 D-day"
-                            android:textColor="@color/gold"
+                            android:textColor="@color/pink_bright"
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
@@ -187,6 +186,25 @@
 
                         <com.google.android.material.chip.ChipGroup
                             android:id="@+id/storeGroup"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:singleLine="true"
+                            app:singleSelection="true" />
+                    </HorizontalScrollView>
+
+                    <!-- v1.36: 출국일·편명 빠른 필터 칩 (가까운 출국부터) -->
+                    <HorizontalScrollView
+                        android:id="@+id/departureFilterScroll"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:clipToPadding="false"
+                        android:paddingEnd="24dp"
+                        android:scrollbars="none"
+                        android:visibility="gone">
+
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/departureFilterGroup"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             app:singleLine="true"
@@ -262,11 +280,15 @@
                         android:id="@+id/emptyText"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_empty"
                         android:gravity="center"
-                        android:lineSpacingExtra="4dp"
-                        android:paddingTop="32dp"
-                        android:paddingBottom="32dp"
-                        android:text="아직 등록된 면세품이 없습니다\n✏️ + 로 직접 입력하거나 영수증을 넣어 보세요"
+                        android:lineSpacingExtra="6dp"
+                        android:paddingStart="18dp"
+                        android:paddingTop="30dp"
+                        android:paddingEnd="18dp"
+                        android:paddingBottom="30dp"
+                        android:text="아직 등록된 면세품이 없습니다\n✏️ 직접 입력하거나 🧾 영수증으로 넣어 보세요"
                         android:textAlignment="center"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp"
@@ -378,8 +400,9 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:letterSpacing="0.04"
                             android:text="면세품 추가"
-                            android:textColor="@color/gold"
+                            android:textColor="@color/pink_bright"
                             android:textSize="12.5sp"
                             android:textStyle="bold" />
 
@@ -403,14 +426,14 @@
                                 android:paddingEnd="10dp"
                                 android:paddingBottom="14dp"
                                 android:text="✏️ 직접 입력 (수기)"
-                                android:textColor="#1B1407"
+                                android:textColor="@color/on_pink"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
                                 app:autoSizeMaxTextSize="13sp"
                                 app:autoSizeMinTextSize="9sp"
                                 app:autoSizeStepGranularity="1sp"
                                 app:autoSizeTextType="uniform"
-                                app:backgroundTint="@color/gold"
+                                app:backgroundTint="@color/pink"
                                 app:cornerRadius="16dp" />
 
                             <com.google.android.material.button.MaterialButton
@@ -429,7 +452,7 @@
                                 android:paddingEnd="10dp"
                                 android:paddingBottom="14dp"
                                 android:text="🧾 영수증으로 넣기"
-                                android:textColor="@color/gold_bright"
+                                android:textColor="@color/pink_soft"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
                                 app:autoSizeMaxTextSize="13sp"
@@ -437,7 +460,7 @@
                                 app:autoSizeStepGranularity="1sp"
                                 app:autoSizeTextType="uniform"
                                 app:cornerRadius="16dp"
-                                app:strokeColor="#3A5480" />
+                                app:strokeColor="@color/pink_stroke" />
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
@@ -459,9 +482,9 @@
         android:paddingEnd="18dp"
         android:paddingBottom="12dp"
         android:text="+ 면세품 기록"
-        android:textColor="#1B1407"
+        android:textColor="@color/on_pink"
         android:textSize="13.5sp"
         android:textStyle="bold"
-        app:backgroundTint="@color/gold"
+        app:backgroundTint="@color/pink"
         app:cornerRadius="26dp" />
 </FrameLayout>

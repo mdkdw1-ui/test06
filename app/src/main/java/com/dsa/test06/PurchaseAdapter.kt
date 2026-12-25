@@ -179,9 +179,9 @@ class PurchaseAdapter(
             }
             check.setTextColor(
                 when {
-                    done -> Color.parseColor("#1B1407")
+                    done -> Color.parseColor("#2B0A1E")
                     p.isCanceled() -> Color.parseColor("#A9B8D0")
-                    else -> Color.parseColor("#E8C57A")
+                    else -> Color.parseColor("#FFA6D2")
                 }
             )
             check.contentDescription =

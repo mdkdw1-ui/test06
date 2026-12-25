@@ -8,6 +8,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -31,6 +32,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.snackbar.Snackbar
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
@@ -46,7 +48,7 @@ class MainActivity : AppCompatActivity() {
 
     private var purchases: MutableList<Purchase> = mutableListOf()
     private lateinit var adapter: PurchaseAdapter
-    private var sortMode = 0 // 0 수령일, 1 구매일, 2 금액
+    private var sortMode = 0 // 0 수령일, 1 구매일, 2 금액, 3 최근 입력
     private var query = ""
     private var profiles: MutableList<String> = mutableListOf()
     private var selectedPerson = ""
@@ -64,7 +66,7 @@ class MainActivity : AppCompatActivity() {
                 val arr = JSONArray()
                 purchases.forEach { arr.put(it.toJson()) }
                 contentResolver.openOutputStream(uri)?.use { it.write(arr.toString().toByteArray()) }
-                toast("내보내기 완료")
+                snack("내보내기 완료 — " + purchases.size + "건")
             } catch (e: Exception) {
                 toast("내보내기 실패")
             }
@@ -74,19 +76,58 @@ class MainActivity : AppCompatActivity() {
     private val importLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            try {
-                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                val arr = JSONArray(text)
-                val loaded = MutableList(arr.length()) { Purchase.fromJson(arr.getJSONObject(it)) }
-                ImportParser.sanitizeStored(loaded)
-                purchases = loaded
-                saveAndRefresh()
-                toast("가져오기 완료: " + loaded.size + "건")
-            } catch (e: Exception) {
-                toast("가져오기 실패")
-            }
+        if (uri != null) importBackup(uri)
+    }
+
+    /** v1.36: 백업 가져오기 — 합치기(기본) / 덮어쓰기(되돌리기 가능) 선택. */
+    private fun importBackup(uri: Uri) {
+        val loaded = try {
+            val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+            val arr = JSONArray(text)
+            MutableList(arr.length()) { Purchase.fromJson(arr.getJSONObject(it)) }
+        } catch (e: Exception) {
+            toast("가져오기 실패 — 백업 파일을 읽지 못했습니다")
+            return
         }
+        if (loaded.isEmpty()) {
+            toast("백업 파일에 면세품이 없습니다")
+            return
+        }
+        ImportParser.sanitizeStored(loaded)
+        AlertDialog.Builder(this).setTitle("백업 가져오기")
+            .setMessage(loaded.size.toString() + "건을 찾았습니다.\n기존 기록과 합칠까요?")
+            .setPositiveButton("합치기") { _, _ -> mergeBackup(loaded) }
+            .setNeutralButton("덮어쓰기") { _, _ -> overwriteBackup(loaded) }
+            .setNegativeButton("취소", null).show()
+    }
+
+    private fun mergeBackup(loaded: List<Purchase>) {
+        val res = BackupMerge.merge(purchases, loaded)
+        purchases = res.items.toMutableList()
+        saveAndRefresh()
+        toast("합치기 완료 — 추가 " + res.added + " · 갱신 " + res.updated + " · 중복 건너뜀 " + res.skipped)
+    }
+
+    private fun overwriteBackup(loaded: List<Purchase>) {
+        val before = purchases.toMutableList()
+        purchases = loaded.toMutableList()
+        saveAndRefresh()
+        snack("백업으로 복원했습니다 (" + loaded.size + "건)") {
+            purchases = before
+            saveAndRefresh()
+        }
+    }
+
+    /** 스낵바. undo 가 있으면 '되돌리기' 버튼을 달아 준다. */
+    private fun snack(message: String, undo: (() -> Unit)? = null) {
+        val bar = Snackbar.make(
+            findViewById(R.id.rootLayout), message,
+            if (undo == null) Snackbar.LENGTH_SHORT else Snackbar.LENGTH_LONG
+        )
+        if (undo != null) bar.setAction("되돌리기") { undo() }
+        bar.setActionTextColor(getColor(R.color.pink_bright))
+        bar.setTextColor(getColor(R.color.text_primary))
+        bar.show()
     }
 
     private val cameraLauncher = registerForActivityResult(
@@ -315,7 +356,7 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_manual -> { showQuickEntry(null); true }
                 R.id.action_receipt -> { showReceiptMenu(); true }
                 R.id.action_people -> { showPeopleSettings(); true }
-                R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
+                R.id.action_export -> { exportLauncher.launch(BackupMerge.exportFileName(LocalDate.now())); true }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
                 R.id.action_received -> {
                     statusFilter = if (statusFilter == "pending") "history" else "pending"
@@ -354,7 +395,7 @@ class MainActivity : AppCompatActivity() {
 
         adapter = PurchaseAdapter(
             onClick = { showQuickEntry(it) },
-            onLongClick = { confirmDelete(it) },
+            onLongClick = { showItemMenu(it) },
             onToggleCheck = { toggleCheck(it) }
         )
         val recycler = findViewById<RecyclerView>(R.id.recycler)
@@ -506,6 +547,10 @@ class MainActivity : AppCompatActivity() {
         val editOrderNo = view.findViewById<EditText>(R.id.quickOrderNo)
         val editListPrice = view.findViewById<EditText>(R.id.quickListPrice)
         val editMemo = view.findViewById<EditText>(R.id.quickMemo)
+        val suggestLabel = view.findViewById<TextView>(R.id.quickSuggestLabel)
+        val suggestScroll = view.findViewById<HorizontalScrollView>(R.id.quickSuggestScroll)
+        val suggestGroup = view.findViewById<ChipGroup>(R.id.quickSuggestGroup)
+        val btnThumb = view.findViewById<MaterialButton>(R.id.quickThumbButton)
 
         val last = QuickPrefs.load(this)
 
@@ -596,6 +641,38 @@ class MainActivity : AppCompatActivity() {
             editStatus.setText("주문완료")
             editPurchaseDate.setText(LocalDate.now().toString())
         }
+
+        // ---- v1.36: 상품명 최근 입력·이전 품목 자동완성 제안 ----
+        fun renderNameSuggestions() {
+            suggestGroup.removeAllViews()
+            val q = editName.text.toString()
+            val items = if (q.isBlank()) QuickEntry.recentItemNames(purchases, 8)
+            else QuickEntry.itemSuggestions(purchases, q, 6)
+            if (items.isEmpty()) {
+                suggestLabel.visibility = View.GONE
+                suggestScroll.visibility = View.GONE
+                return
+            }
+            suggestLabel.text = if (q.isBlank()) "최근 입력한 품목" else "이전 품목에서 찾기"
+            suggestLabel.visibility = View.VISIBLE
+            suggestScroll.visibility = View.VISIBLE
+            for (name in items) {
+                suggestGroup.addView(makeQuickChip(name, false) {
+                    editName.setText(name)
+                    editName.setSelection(name.length)
+                    QuickEntry.findPrior(purchases, name)?.let { prior ->
+                        if (editBrand.text.isBlank() && prior.brand.isNotBlank()) editBrand.setText(prior.brand)
+                        if (editOption.text.isBlank() && prior.option.isNotBlank()) editOption.setText(prior.option)
+                    }
+                })
+            }
+        }
+        editName.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { renderNameSuggestions() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        renderNameSuggestions()
 
         // ---- 출국일·시간·편명: 기존 DB 조합 원탭 자동완성 칩 ----
         val departures = QuickEntry.departureSuggestions(purchases, LocalDate.now(), 8)
@@ -702,6 +779,21 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<Button>(R.id.quickTimePick).setOnClickListener { pickTime(editTime) }
         view.findViewById<Button>(R.id.quickPurchaseDatePick).setOnClickListener { pickDate(editPurchaseDate) }
 
+        // ---- v1.36: 썸네일 수동 재검색 (이전에 보던 그림을 건너뛰고 다른 후보를 찾는다) ----
+        btnThumb.setOnClickListener {
+            val name = editName.text.toString().trim()
+            if (name.isBlank()) {
+                toast("상품명을 먼저 입력해 주세요")
+                editName.requestFocus()
+                return@setOnClickListener
+            }
+            toast("썸네일을 다시 찾는 중...")
+            ThumbLoader.prefetch(
+                this, name, editBrand.text.toString(), "", "",
+                QuickEntry.resolveStore(storeChip, customStore.text.toString()), force = true
+            ) { if (!isFinishing && !isDestroyed) refresh() }
+        }
+
         fun collectDraft(): QuickEntry.Draft = QuickEntry.Draft(
             name = editName.text.toString(),
             person = person,
@@ -750,6 +842,10 @@ class MainActivity : AppCompatActivity() {
         val dialog = builder.create()
 
         dialog.setOnShowListener {
+            try {
+                dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)
+                    ?.setTextColor(getColor(R.color.pink_soft))
+            } catch (e: Exception) { }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 if (collectDraft().name.isBlank()) {
                     toast("상품명을 입력해 주세요")
@@ -780,8 +876,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(getColor(R.color.gold))
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(getColor(R.color.gold_bright))
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(getColor(R.color.pink_bright))
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(getColor(R.color.pink_soft))
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(getColor(R.color.text_secondary))
         }
         dialog.window?.setSoftInputMode(
@@ -856,21 +952,7 @@ class MainActivity : AppCompatActivity() {
                     PurchaseStats.storeLabel(PurchaseStats.storeKeyOf(p.store)).lowercase().contains(query))
         }
         val today = LocalDate.now().toString()
-        return when (sortMode) {
-            1 -> list.sortedByDescending { it.purchaseDate }
-            2 -> list.sortedByDescending { it.priceUsd }
-            else -> list.sortedWith(compareBy(
-                { p ->
-                    when {
-                        p.pickupDate.isBlank() -> 3
-                        p.pickupDate == today -> 0
-                        p.pickupDate > today -> 1
-                        else -> 2
-                    }
-                },
-                { it.pickupDate }, { it.flightNo }
-            ))
-        }
+        return PurchaseStats.sortForMode(list, sortMode)
     }
 
     private fun refresh() {
@@ -894,13 +976,30 @@ class MainActivity : AppCompatActivity() {
 
         // 현재 보기(전체 또는 선택한 사람)의 가장 가까운 출국 D-day
         findViewById<TextView>(R.id.heroLabel).text = PurchaseStats.heroTitle(whoLabel, pending.size)
-        val heroStores = findViewById<TextView>(R.id.heroStores)
-        val breakdown = PurchaseStats.storeBreakdownText(pending)
-        if (breakdown.isBlank()) {
-            heroStores.visibility = View.GONE
+        // v1.36: 면세점별 미수령 배지 — 면세점마다 개별 핑크 배지(0건 면세점은 생략)
+        val heroStoreScroll = findViewById<HorizontalScrollView>(R.id.heroStoreScroll)
+        val heroStoreBox = findViewById<LinearLayout>(R.id.heroStoreBadges)
+        heroStoreBox.removeAllViews()
+        val storeCounts = PurchaseStats.pendingStoreCounts(pending)
+        if (storeCounts.isEmpty()) {
+            heroStoreScroll.visibility = View.GONE
         } else {
-            heroStores.visibility = View.VISIBLE
-            heroStores.text = "면세점별  " + breakdown
+            heroStoreScroll.visibility = View.VISIBLE
+            for (sc in storeCounts) {
+                val badge = TextView(this).apply {
+                    text = sc.name + " " + sc.count
+                    textSize = 12.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.parseColor("#FFE1F0"))
+                    setBackgroundResource(R.drawable.bg_pill_store)
+                    setPadding(dp(11), dp(5), dp(11), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) }
+                }
+                heroStoreBox.addView(badge)
+            }
         }
         val ddayBadge = findViewById<TextView>(R.id.ddayBadge)
         val ddayDate = findViewById<TextView>(R.id.ddayDateText)
@@ -947,9 +1046,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.rateText).text =
             "1 USD = " + NumberFormat.getNumberInstance(Locale.KOREA).format(rate.toLong()) + " KRW"
 
-        // ---- ③ 면세점 필터 칩 (건수 포함) ----
+        // ---- ③ 면세점 필터 칩 (건수 포함) + 출국일 빠른 필터 ----
         val storeBase = mineAll.filter { statusMatch(it) }
         buildFilterChips(storeBase)
+        buildDepartureFilterChips(pending)
 
         // ---- ④ 목록 (첫 화면은 미수령만, 지난 내역은 링크로만) ----
         val historyMode = statusFilter == "history"
@@ -960,7 +1060,7 @@ class MainActivity : AppCompatActivity() {
         empty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
         empty.text = when {
             historyMode -> "수령완료·취소 내역이 없습니다"
-            purchases.isEmpty() -> "아직 등록된 면세품이 없습니다\n✏️ + 버튼으로 직접 입력하거나 영수증으로 넣어 보세요"
+            purchases.isEmpty() -> "아직 등록된 면세품이 없습니다\n\n✏️ 직접 입력(수기) 또는 🧾 영수증으로 넣기\n아래 버튼으로 첫 면세품을 추가해 보세요"
             else -> "조건에 맞는 미수령 면세품이 없습니다\n검색어나 필터를 바꿔 보세요"
         }
         val historyLink = findViewById<TextView>(R.id.historyLink)
@@ -973,6 +1073,31 @@ class MainActivity : AppCompatActivity() {
                 .findItem(R.id.action_received)?.title =
                 if (statusFilter == "pending") "지난 내역 보기" else "미수령만 보기"
         } catch (e: Exception) { }
+    }
+
+    /** v1.36: 출국일·편명 빠른 필터 칩. 누르면 그 출국 건만 보고, 다시 누르면 해제. */
+    private fun buildDepartureFilterChips(pending: List<Purchase>) {
+        val group = findViewById<ChipGroup>(R.id.departureFilterGroup)
+        val scroll = findViewById<HorizontalScrollView>(R.id.departureFilterScroll)
+        group.removeAllViews()
+        val opts = PurchaseStats.departureFilterOptions(pending, LocalDate.now(), 6)
+        if (opts.isEmpty()) {
+            scroll.visibility = View.GONE
+            return
+        }
+        scroll.visibility = View.VISIBLE
+        for (o in opts) {
+            val chip = Chip(this, null, R.style.Chip_Text).apply {
+                text = "✈ " + o.label()
+                isCheckable = true
+                isChecked = departureFilter == o.key
+                setOnClickListener {
+                    departureFilter = if (departureFilter == o.key) "" else o.key
+                    refresh()
+                }
+            }
+            group.addView(chip)
+        }
     }
 
     private fun buildFilterChips(storeBase: List<Purchase>) {
@@ -1006,7 +1131,7 @@ class MainActivity : AppCompatActivity() {
             v.findViewById<TextView>(R.id.tilePersonName).text = s.name
             val count = v.findViewById<TextView>(R.id.tilePersonCount)
             count.text = s.pendingCount.toString() + "건"
-            count.setTextColor(Color.parseColor(if (s.pendingCount > 0) "#F6DC9E" else "#7C8DA8"))
+            count.setTextColor(Color.parseColor(if (s.pendingCount > 0) "#FFD1E8" else "#7C8DA8"))
             val stores = v.findViewById<TextView>(R.id.tilePersonStores)
             val storeText = s.storeText()
             if (storeText.isBlank()) {
@@ -1110,7 +1235,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.channelButton).text =
             "구분 · " + channelFilter.ifBlank { "전체" } + " ▾"
         findViewById<TextView>(R.id.sortButton).text =
-            "정렬 · " + when (sortMode) { 1 -> "구매일순"; 2 -> "금액순"; else -> "수령일순" } + " ▾"
+            "정렬 · " + when (sortMode) {
+                1 -> "구매일순"
+                2 -> "금액순"
+                3 -> "최근 입력순"
+                else -> "수령일순"
+            } + " ▾"
     }
 
     private fun showChannelMenu() {
@@ -1130,7 +1260,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSortMenu() {
         val popup = PopupMenu(this, findViewById(R.id.sortButton))
-        val opts = listOf("수령일순", "구매일순", "금액순")
+        val opts = listOf("수령일순", "구매일순", "금액순", "최근 입력순")
         opts.forEachIndexed { i, label -> popup.menu.add(0, i, i, label) }
         popup.setOnMenuItemClickListener { item ->
             sortMode = item.itemId
@@ -1141,25 +1271,68 @@ class MainActivity : AppCompatActivity() {
         popup.show()
     }
 
-    /** 원형 체크 탭: 미수령 ↔ 수령완료 토글. */
+    /** 원형 체크 탭: 미수령 ↔ 수령완료 토글. 스낵바 '되돌리기'로 바로 되돌릴 수 있다. */
     private fun toggleCheck(p: Purchase) {
+        val snap = Undo.snapshot(p)
         val wasPending = p.isPendingPickup()
         p.status = if (wasPending) "수령완료" else "주문완료"
         p.manualStatus = true
         saveAndRefresh()
-        toast(if (wasPending) "수령완료로 표시했습니다" else "미수령으로 되돌렸습니다")
+        snack(if (wasPending) "수령완료로 표시했습니다" else "미수령으로 되돌렸습니다") {
+            Undo.restore(p, snap)
+            saveAndRefresh()
+        }
+    }
+
+    /** 길게 누르기 메뉴: 수정 · 썸네일 다시 찾기 · 삭제 */
+    private fun showItemMenu(p: Purchase) {
+        val opts = arrayOf("✏️ 수정", "🔄 썸네일 다시 찾기", "🗑 삭제")
+        AlertDialog.Builder(this)
+            .setTitle(p.name.ifBlank { "(이름 없음)" })
+            .setItems(opts) { _, i ->
+                when (i) {
+                    0 -> showQuickEntry(p)
+                    1 -> retryThumb(p)
+                    2 -> confirmDelete(p)
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** v1.36: 목록에서 썸네일 수동 재검색 — 기존 이미지 주소를 비우고 다른 후보를 다시 찾는다. */
+    private fun retryThumb(p: Purchase) {
+        if (p.name.isBlank()) {
+            toast("상품명이 없어 썸네일을 찾을 수 없습니다")
+            return
+        }
+        if (p.imageUrl.isNotBlank()) {
+            p.imageUrl = ""
+            saveAndRefresh()
+        }
+        toast("썸네일을 다시 찾는 중...")
+        ThumbLoader.prefetch(this, p.name, p.brand, "", "", p.store, force = true) {
+            if (!isFinishing && !isDestroyed) refresh()
+        }
     }
 
     private fun confirmDelete(p: Purchase) {
         AlertDialog.Builder(this)
             .setTitle("삭제")
             .setMessage(p.name.ifBlank { "(이름 없음)" } + " 항목을 삭제할까요?")
-            .setPositiveButton("삭제") { _, _ ->
-                purchases.remove(p)
-                saveAndRefresh()
-            }
+            .setPositiveButton("삭제") { _, _ -> deleteWithUndo(p) }
             .setNegativeButton("취소", null)
             .show()
+    }
+
+    /** v1.36: 삭제 후 스낵바 '되돌리기'로 원래 위치에 되살린다. */
+    private fun deleteWithUndo(p: Purchase) {
+        val removed = Undo.remove(purchases, p) ?: return
+        saveAndRefresh()
+        snack("삭제했습니다") {
+            Undo.reinsert(purchases, removed)
+            saveAndRefresh()
+        }
     }
 
     // ===================== 개인 서버 백업(선택) · 업데이트 =====================

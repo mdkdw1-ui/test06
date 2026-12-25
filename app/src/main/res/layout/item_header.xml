@@ -5,9 +5,9 @@
     android:layout_height="wrap_content"
     android:letterSpacing="0.02"
     android:paddingStart="2dp"
-    android:paddingTop="14dp"
+    android:paddingTop="18dp"
     android:paddingEnd="2dp"
     android:paddingBottom="5dp"
-    android:textColor="@color/gold"
+    android:textColor="@color/pink_bright"
     android:textSize="12sp"
     android:textStyle="bold" />

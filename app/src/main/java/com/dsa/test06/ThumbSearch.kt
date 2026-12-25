@@ -122,8 +122,11 @@ object ThumbSearch {
         return toks.count { nt.contains(it) }
     }
 
-    /** 검색 결과 중 상품명과 가장 잘 맞는 항목. 토큰의 2/3 이상을 품은 것만 인정한다. */
-    fun pickBest(items: List<ImageItem>, name: String): ImageItem? {
+    /**
+     * 검색 결과 중 상품명과 가장 잘 맞는 항목. 토큰의 2/3 이상을 품은 것만 인정한다.
+     * v1.36: excludeThumb 이 있으면 그 썸네일은 건너뛴다 — '썸네일 다시 찾기'가 같은 그림 대신 다른 후보를 고르게 한다.
+     */
+    fun pickBest(items: List<ImageItem>, name: String, excludeThumb: String = ""): ImageItem? {
         val toks = tokens(name).distinct()
         if (toks.isEmpty()) return null
         val need = maxOf(1, (toks.size * 2 + 2) / 3) // ceil(2/3 * n)
@@ -131,6 +134,7 @@ object ThumbSearch {
         var bestScore = 0
         for (it in items) {
             if (it.thumb.isBlank()) continue
+            if (excludeThumb.isNotBlank() && it.thumb == excludeThumb) continue
             val s = matchScore(it.title, name)
             if (s > bestScore) { bestScore = s; best = it }
         }

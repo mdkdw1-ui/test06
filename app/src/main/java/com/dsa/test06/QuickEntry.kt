@@ -98,6 +98,43 @@ object QuickEntry {
     /** 수량 스텝퍼: 1 아래로 내려가지 않는다. */
     fun qtyStep(current: Int, delta: Int): Int = (current + delta).coerceAtLeast(1)
 
+    // ===================== v1.36: 품목 자동완성 · 최근 입력 =====================
+
+    private fun normName(s: String): String = s.replace(Regex("\\s+"), " ").trim()
+
+    /**
+     * 상품명 입력칸 자동완성 제안.
+     *  - 기존에 기록한 상품명 중 최근 입력 순(목록 뒤쪽부터)으로 검색어를 포함하는 것만 최대 limit개
+     *  - 검색어가 비어 있으면 최근 입력한 품목 이름을 그대로 보여준다
+     *  - 검색어와 이름이 완전히 같으면 제안에서 뺀다(이미 다 입력했으므로)
+     *  - UI 문구·요약 placeholder·빈 이름은 제안하지 않는다
+     */
+    fun itemSuggestions(purchases: List<Purchase>, query: String, limit: Int = 6): List<String> {
+        val q = normName(query).lowercase()
+        val out = LinkedHashMap<String, String>()
+        for (p in purchases.asReversed()) {
+            val n = normName(p.name)
+            if (n.isBlank() || ImportParser.isUiTextName(n) || ImportParser.isPlaceholderName(n)) continue
+            val low = n.lowercase()
+            if (q.isNotEmpty() && !low.contains(q)) continue
+            if (q.isNotEmpty() && low == q) continue
+            if (!out.containsKey(low)) out[low] = n
+            if (out.size >= limit) break
+        }
+        return out.values.toList()
+    }
+
+    /** 최근 입력한 품목 이름 limit개 (검색어 없이 보여줄 칩). */
+    fun recentItemNames(purchases: List<Purchase>, limit: Int = 8): List<String> =
+        itemSuggestions(purchases, "", limit)
+
+    /** 같은 상품명의 가장 최근 기록 하나 (브랜드·옵션 자동 채움용). */
+    fun findPrior(purchases: List<Purchase>, name: String): Purchase? {
+        val n = normName(name).lowercase()
+        if (n.isBlank()) return null
+        return purchases.asReversed().firstOrNull { normName(it.name).lowercase() == n }
+    }
+
     /** 입력 금액을 (USD, KRW)로 바꾼다. USD면 환율로 원화도 함께 채운다. */
     fun priceFor(amount: Double, currency: String, rate: Double): Pair<Double, Double> {
         val a = if (amount.isFinite() && amount > 0.0) amount else 0.0

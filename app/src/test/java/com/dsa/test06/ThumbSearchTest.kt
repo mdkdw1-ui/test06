@@ -113,4 +113,16 @@ class ThumbSearchTest {
         assertEquals("알로에99촉촉수딩젤2", ThumbSearch.productKey("알로에99%촉촉수딩젤2"))
         assertEquals(ThumbSearch.productKey("알로에99%촉촉수딩젤2", "토니모리"), ThumbSearch.productKey("알로에 99% 촉촉수딩젤2", "토니모리"))
     }
+
+    @Test
+    fun pickBestCanSkipPreviousThumbWhenSearchingAgain() {
+        val items = listOf(
+            ThumbSearch.ImageItem("알로에99% 촉촉 수딩젤", "https://img/first.jpg", "", ""),
+            ThumbSearch.ImageItem("토니모리 알로에 99% 촉촉수딩젤", "https://img/second.jpg", "", "")
+        )
+        // '썸네일 다시 찾기'는 이전에 보여주던 썸네일을 건너뛰고 다음 후보를 고른다
+        assertEquals("https://img/second.jpg", ThumbSearch.pickBest(items, "알로에99%촉촉수딩젤2", "https://img/first.jpg")?.thumb)
+        // 제외할 후보밖에 없으면 null → 호출 쪽이 기존 썸네일을 유지한다
+        assertNull(ThumbSearch.pickBest(items.take(1), "알로에99%촉촉수딩젤2", "https://img/first.jpg"))
+    }
 }

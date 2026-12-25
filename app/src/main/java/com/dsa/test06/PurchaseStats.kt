@@ -266,4 +266,83 @@ object PurchaseStats {
 
     fun formatUsd(usd: Double): String = "$" + String.format(Locale.US, "%,.2f", usd)
     fun formatKrw(krw: Double): String = "₩" + String.format(Locale.KOREA, "%,d", krw.toLong())
+
+    // ===================== v1.36: 정렬 · 출국일 빠른 필터 =====================
+
+    const val SORT_PICKUP = 0
+    const val SORT_PURCHASE = 1
+    const val SORT_PRICE = 2
+    const val SORT_RECENT = 3
+
+    /**
+     * 목록 정렬.
+     *  - SORT_PICKUP(0): 가까운 출국일(오늘→미래→지난→미정), 같은 날은 편명
+     *  - SORT_PURCHASE(1): 구매일 최근 순
+     *  - SORT_PRICE(2): 금액(USD) 높은 순
+     *  - SORT_RECENT(3): 최근에 등록한 항목부터(리스트 뒤쪽부터)
+     */
+    fun sortForMode(
+        list: List<Purchase>, mode: Int, today: LocalDate = LocalDate.now()
+    ): List<Purchase> {
+        val todayIso = today.toString()
+        return when (mode) {
+            SORT_PURCHASE -> list.sortedByDescending { it.purchaseDate }
+            SORT_PRICE -> list.sortedByDescending { it.priceUsd }
+            SORT_RECENT -> list.asReversed()
+            else -> list.sortedWith(compareBy(
+                { p ->
+                    when {
+                        p.pickupDate.isBlank() -> 3
+                        p.pickupDate == todayIso -> 0
+                        p.pickupDate > todayIso -> 1
+                        else -> 2
+                    }
+                },
+                { it.pickupDate }, { it.flightNo }
+            ))
+        }
+    }
+
+    /** 출국일·편명 빠른 필터 칩 하나. */
+    data class DepartureFilterOption(
+        val key: String,
+        val date: String,
+        val flight: String,
+        val count: Int,
+        val daysUntil: Long?
+    ) {
+        /** 예: "02/15 MU268 · 3건 · D-12" */
+        fun label(): String = buildString {
+            append(shortDate(date))
+            if (flight.isNotBlank()) append(" ").append(flight)
+            append(" · ").append(count).append("건")
+            if (daysUntil != null) append(" · ").append(ddayLabel(daysUntil))
+        }
+    }
+
+    /**
+     * 미수령 건을 (출국일, 편명)별 빠른 필터 칩 후보로 만든다.
+     *  - 아직 안 지난 출국을 가까운 순으로 먼저, 지난 출국은 최근 순으로 뒤에 붙인다
+     *  - 출국일이 비었거나 잘못된 건은 칩을 만들지 않는다(0건이면 화면에서 숨김)
+     */
+    fun departureFilterOptions(
+        pending: List<Purchase>, today: LocalDate = LocalDate.now(), limit: Int = 6
+    ): List<DepartureFilterOption> {
+        val valid = pending.filter { isValidDate(it.pickupDate) }
+        val groups = valid.groupBy { departureKey(it) }.map { (key, items) ->
+            val p0 = items[0]
+            DepartureFilterOption(
+                key = key,
+                date = p0.pickupDate.trim(),
+                flight = p0.flightNo.trim(),
+                count = items.size,
+                daysUntil = daysUntil(p0.pickupDate, today)
+            )
+        }
+        val future = groups.filter { (it.daysUntil ?: -1L) >= 0L }
+            .sortedWith(compareBy({ it.daysUntil }, { it.date }, { it.flight }))
+        val past = groups.filter { (it.daysUntil ?: -1L) < 0L }
+            .sortedWith(compareByDescending<DepartureFilterOption> { it.date }.thenBy { it.flight })
+        return (future + past).take(limit)
+    }
 }

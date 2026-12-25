@@ -9,7 +9,7 @@
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
     app:cardBackgroundColor="@color/surface"
-    app:cardCornerRadius="18dp"
+    app:cardCornerRadius="20dp"
     app:cardElevation="0dp"
     app:strokeColor="@color/stroke"
     app:strokeWidth="1dp">
@@ -19,7 +19,7 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="12dp">
+        android:padding="13dp">
 
         <!-- 썸네일 + 원형 체크 버튼 -->
         <FrameLayout
@@ -68,7 +68,7 @@
                 android:lineSpacingExtra="1dp"
                 android:maxLines="2"
                 android:textColor="@color/text_primary"
-                android:textSize="15.5sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -140,7 +140,7 @@
                 android:includeFontPadding="false"
                 android:singleLine="true"
                 android:textColor="@color/gold_bright"
-                android:textSize="16.5sp"
+                android:textSize="17sp"
                 android:textStyle="bold" />
 
             <TextView
