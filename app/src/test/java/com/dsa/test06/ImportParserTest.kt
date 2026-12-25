@@ -651,4 +651,101 @@ ${'$'}2
         assertEquals(1, items.count { it.status == "취소완료" })
         assertEquals(12, items.map { it.voucherNo }.toSet().size)
     }
+
+    // ---- v1.31: 롯데 모바일 주문 아코디언(dt 요약 + 숨은 dd 상세) 회귀 ----
+
+    @Test
+    fun lotteAccordionHiddenDetailGivesValidOrderWithNamePriceVoucher() {
+        // readPageJs 가 dl(dt+숨은 dd)을 한 카드로 합쳐 만든 ===ITEM=== 블록과 같은 모양
+        val block = """
+===ITEM===
+NAMEHINT: [설화수] 윤조에센스 90ml
+ORDERMETA: 주문번호 2609650000000000 2026.12.20 결제금액 ${'$'}120.00 주문완료 | 교환권번호 | 주문완료 | 출국일 | 2027.02.15 | 출국정보 | 16:05 / MU268 / 인천공항 T1
+주문번호 2609650000000000 2026.12.20 결제금액 ${'$'}120.00 주문완료
+교환권번호
+26096500001234567
+주문완료
+설화수
+윤조에센스 90ml
+옵션
+1개
+판매가
+${'$'}120.00
+정상가
+${'$'}140.00
+출국일
+2027.02.15
+출국정보
+16:05 / MU268 / 인천공항 T1
+주문상세
+취소신청
+===FULL===
+총 4건
+""".trimIndent()
+        val items = ImportParser.parse(block, "롯데면세점", channelHint = "온라인", forceChannel = true)
+        assertEquals(1, items.size)
+        val p = items[0]
+        assertEquals(1, OrderTabs.validCount(items))
+        assertEquals("롯데면세점", p.store)
+        assertEquals("온라인", p.channel)
+        assertEquals("설화수", p.brand)
+        assertEquals("윤조에센스 90ml", p.name)
+        assertEquals(120.0, p.priceUsd, 0.001)
+        assertEquals(140.0, p.listPriceUsd, 0.001)
+        assertEquals("2609650000000000", p.orderNo)
+        assertEquals("26096500001234567", p.voucherNo)
+        assertEquals("2027-02-15", p.pickupDate)
+        assertEquals("MU268", p.flightNo)
+        assertEquals("16:05", p.departureTime)
+        assertEquals("주문완료", p.status)
+        assertTrue(p.isPendingPickup())
+        assertFalse(ImportParser.isJunkItem(p))
+    }
+
+    @Test
+    fun summaryCardWithTotalLineAndNameHintIsNotDroppedAnyMore() {
+        // v1.30까지는 '결제금액' 요약 줄이 있고 본문에 상품명 줄이 없으면 isTotalOnly 로 버렸다.
+        // v1.31부터는 NAMEHINT(상품명 힌트)가 있으면 유지한다.
+        val block = """
+===ITEM===
+NAMEHINT: [설화수] 윤조에센스 90ml
+ORDERMETA: 주문번호 2609650000000000 | 주문완료
+주문번호 2609650000000000 2026.12.20 결제금액 ${'$'}120.00 주문완료
+===FULL===
+""".trimIndent()
+        val items = ImportParser.parse(block, "롯데면세점", channelHint = "온라인", forceChannel = true)
+        assertEquals(1, items.size)
+        assertEquals("윤조에센스 90ml", items[0].name)
+        assertEquals("설화수", items[0].brand)
+        assertEquals(120.0, items[0].priceUsd, 0.001)
+        assertEquals("2609650000000000", items[0].orderNo)
+        // 상품명 없이 금액 요약만 있는 카드는 여전히 버린다
+        val nameless = """
+===ITEM===
+ORDERMETA: 주문번호 2609650000000000
+주문번호 2609650000000000 2026.12.20 결제금액 ${'$'}120.00 주문완료
+===FULL===
+""".trimIndent()
+        assertTrue(ImportParser.parse(nameless, "롯데면세점", channelHint = "온라인", forceChannel = true).isEmpty())
+    }
+
+    @Test
+    fun lotteSangpumIdongStatusIsActiveNotReceived() {
+        assertEquals("상품이동", ImportParser.detectStatus("주문상태 상품이동"))
+        assertEquals("상품이동", ImportParser.detectStatus("상품이동"))
+        assertEquals("상품이동중", ImportParser.detectStatus("주문상태 상품이동중"))
+        assertEquals("주문완료", ImportParser.detectStatus("주문상태 주문완료"))
+        assertEquals("인도장도착", ImportParser.detectStatus("주문상태 인도장도착"))
+        assertFalse(ImportParser.detectStatus("주문상태 상품이동").let { it.contains("완료") || it.contains("취소") })
+    }
+
+    @Test
+    fun junkRuleNamesTheMatchedRule() {
+        assertEquals("mypick", ImportParser.junkRule(Purchase(name = "마이픽", priceUsd = 1.0)))
+        assertEquals("ssgdf", ImportParser.junkRule(Purchase(name = "SSGDF서비스")))
+        assertEquals("servicePrice", ImportParser.junkRule(Purchase(name = "쿠폰 서비스", priceUsd = 1.0)))
+        assertEquals("shortName", ImportParser.junkRule(Purchase(name = "A", priceUsd = 5.0)))
+        assertEquals("", ImportParser.junkRule(Purchase(name = "윤조에센스 90ml", priceUsd = 120.0)))
+        assertTrue(ImportParser.junkRule(Purchase(name = "멤버십")).startsWith("kw:"))
+    }
 }

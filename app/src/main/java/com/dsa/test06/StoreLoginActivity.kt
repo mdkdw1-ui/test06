@@ -800,16 +800,17 @@ class StoreLoginActivity : AppCompatActivity() {
             }
             if (currentTab.isNotBlank()) tabCounts[currentTab] = OrderTabs.validCount(items)
             val zeroHint = OrderTabs.isExplicitZeroOrders(fullText)
-            // v1.30: 화면이 말하는 총 N건보다 적게 파싱되면 주문번호 개수와 컨테이너 태그/클래스 1줄을 진단에 남긴다 (내용은 안 남김)
+            // v1.30→v1.31: 총 N건보다 적게 파싱되거나 유효 주문에서 탈락하면 사유·DOM·아코디언 힌트를 남긴다 (내용은 안 남김)
             val totalCount = json.optInt("totalCount", -1)
-            val underNote = if (totalCount > 0 && items.size < totalCount)
-                "·총" + totalCount + "건중" + items.size + "건·주문번호" + json.optInt("orderNoCnt", 0) +
-                    "개·DOM " + json.optString("domHint").take(140) else ""
+            val diagTail = OrderTabs.pageDiagTail(
+                totalCount, json.optInt("orderNoCnt", 0), json.optString("domHint"),
+                json.optString("kidsDiag"), json.optString("accDiag"), items
+            )
             diag.add((if (currentTab.isBlank()) "단일화면" else currentTab) +
                 " 카드" + json.optInt("cardCount") + "·파싱" + items.size +
                 "건·글자" + json.optInt("textLen") + "·" +
                 json.optString("url").substringAfter("://").take(60) +
-                (if (zeroHint && items.isEmpty()) "·총0건명시" else "") + underNote +
+                (if (zeroHint && items.isEmpty()) "·총0건명시" else "") + diagTail +
                 "·\"" + json.optString("sample").take(60) + "\"")
             OrderTabs.mergeCollected(collectedItems, items)
             pagesVisited++

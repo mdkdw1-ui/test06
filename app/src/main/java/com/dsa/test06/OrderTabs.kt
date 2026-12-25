@@ -575,7 +575,9 @@ function goodSrc(img){if(!img)return '';var raw=img.currentSrc||img.getAttribute
 function prodLink(scope){try{var as=scope.querySelectorAll('a[href]');for(var q=0;q<as.length&&q<40;q++){var h=abs(as[q].getAttribute('href')||'');if(!h||!/^https?:/i.test(h))continue;if(/product|goods|prd|item|detail|search\/p/i.test(h))return h;}}catch(_){}return '';}
 // v1.30: 한 래퍼 카드 안에 '주문번호'가 여러 번 있는 화면(롯데 온라인 주문내역 총 4건 등)을
 // 주문번호 1개씩인 카드로 쪼개기 위한 도우미들. 진단에는 태그/클래스 이름만 남긴다.
-function orderNoCntOf(t){return ((t||'').match(/주문\s*번호/g)||[]).length;}
+// v1.31: '주문번호' 라벨 뒤에 실제 주문번호(영숫자 6자 이상)가 붙은 것만 주문 시작으로 센다.
+//   (안내문 "주문번호 단위로…" 같은 문장을 주문으로 잘못 세지 않게)
+function orderNoCntOf(t){return ((t||'').match(/주문\s*번호\s*:?\s*[A-Za-z0-9-]{6,}/g)||[]).length;}
 function tagCls(n){if(!n)return '';var c=((n.className&&typeof n.className==='string')?n.className:'').split(/\s+/).filter(Boolean).slice(0,2).join('.');return (n.tagName||'').toLowerCase()+(c?'.'+c:'');}
 function chainDesc(n){var p=[],d=0;while(n&&n.nodeType===1&&d<4){p.unshift(tagCls(n));n=n.parentElement;d++;}return p.join('>');}
 function kidsPattern(n){if(!n||!n.children)return '';var c={},o=[];for(var i=0;i<n.children.length&&i<14;i++){var s=tagCls(n.children[i]);c[s]=(c[s]||0)+1;}for(var k in c)o.push(k+'×'+c[k]);return o.join(',');}
@@ -591,7 +593,7 @@ function oneEachOrderChild(root){
   return null;
 }
 function splitOrderText(t){
-  var s=(t||''),re=/주문\s*번호/g,m,idx=[];
+  var s=(t||''),re=/주문\s*번호\s*:?\s*[A-Za-z0-9-]{6,}/g,m,idx=[];
   while((m=re.exec(s))&&idx.length<60)idx.push(m.index);
   if(idx.length<2)return [];
   var out=[];
@@ -723,8 +725,61 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   sCards.push({name:name,img:isrc,link:prodLink(li),meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!isrc,
     structured:{voucher:voucher,branch:branch,depDate:depDate,depTime:depTime,flight:flight,status:status,usd:usd,krw:krw,date:pd}});
 }
-var cards=[],seen={},domHint='';
+// v1.31: 롯데 모바일 주문내역(.newOrderStyle.new_order_history .accordion_list.acd_wide > dl)은 아코디언이다.
+//   dt(요약: 주문번호·날짜·결제금액)만 보이고 상품명·가격·교환권번호·주문상태·출입국정보는 접힌 dd(display:none) 안에 있다.
+//   innerText 로는 dd 가 빠져 '상품명·가격이 없는 요약 카드'만 읽혔고, 파싱된 항목이 유효 주문 기준(상품명+가격/교환권)을
+//   못 넘어 전부 탈락했다(2026-12-25 실기기: 카드3·파싱3건·인터넷면세점 주문 0건).
+//   dd 는 textContent(숨은 글자 포함)를 텍스트 노드 단위 줄로 펼쳐 읽어 한 주문의 카드로 합친다.
+function flatText(el){
+  if(!el)return '';
+  var out=[];
+  (function walk(n){
+    if(!n)return;
+    if(n.nodeType===3){var tx=(n.nodeValue||'').replace(/\s+/g,' ').trim();if(tx)out.push(tx);return;}
+    if(n.nodeType!==1)return;
+    var cs=n.childNodes||n.children||[];
+    for(var ci2=0;ci2<cs.length;ci2++)walk(cs[ci2]);
+  })(el);
+  return out.join('\n');
+}
+var aCards=[],accInfo=[];
+var adls=document.querySelectorAll('.new_order_history .accordion_list > dl');
+for(var ai=0;ai<adls.length&&aCards.length<60;ai++){
+  var adl=adls[ai];
+  if(adl.closest&&adl.closest('.layerpop,[class*="layerpop"],[role="dialog"]'))continue;
+  var adt=null,add=null;
+  for(var ak=0;ak<adl.children.length;ak++){
+    var kc=adl.children[ak];
+    if(kc.nodeType!==1)continue;
+    var kn=(kc.tagName||'').toUpperCase();
+    if(kn==='DT'&&!adt)adt=kc;else if(kn==='DD'&&!add)add=kc;
+  }
+  var dtT=adt?cl(adt.innerText||adt.textContent||''):'';
+  var ddT=add?flatText(add):'';
+  var adT=cl((dtT?dtT+'\n':'')+ddT);
+  if(!adT)continue;
+  var adNo=orderNoCntOf(adT);
+  var hasProd=!!(add&&add.querySelector('.orderProdInfo,.orderProductList,.orderProductList .name'));
+  if(adNo<1&&!hasProd)continue;
+  var adNm='';
+  var adNmEl=add?add.querySelector('.orderProductList .name,.unit_info .name,.textArea .name'):null;
+  if(adNmEl)adNm=cl(adNmEl.textContent||adNmEl.innerText||'');
+  if(adNm&&uiTextRe.test(cl(adNm)))adNm='';
+  var adBr='';
+  var adBrEl=add?add.querySelector('.orderProductList .brand,.unit_info .brand,.textArea .brand'):null;
+  var adBrT=adBrEl?cl(adBrEl.textContent||''):'';
+  if(adBrT&&adBrT.length<=30&&!/\d{4,}/.test(adBrT)&&!uiTextRe.test(adBrT))adBr=adBrT;
+  if(adNm&&adBr)adNm='['+adBr+'] '+adNm;
+  var adImg='';
+  if(add){var adIms=add.querySelectorAll('img');
+    for(var ii=0;ii<adIms.length;ii++){var adS=goodSrc(adIms[ii]);if(adS){adImg=adS;break;}}}
+  aCards.push({name:adNm,img:adImg,link:prodLink(adl),meta:metaFromText(adT),text:adT.slice(0,2800),hi:!!adImg});
+  if(accInfo.length<10)accInfo.push('len'+adT.length+'/no'+adNo);
+}
+var accDiag=adls.length?('dl×'+adls.length+'['+accInfo.join(',')+']'):'';
+var cards=[],seen={},domHint='',kidsDiag='';
 if(sCards.length>0){cards=sCards;domHint='li.frmSel×'+sCards.length;}
+else if(aCards.length>0){cards=aCards;domHint='dl.accordion×'+aCards.length;}
 else{
 var all=document.querySelectorAll('li,article,tr,div,section');
 for(var i=0;i<all.length&&cards.length<300;i++){
@@ -794,7 +849,18 @@ for(var ei=0;ei<expanded.length;ei++){
   if(uSeen[ek])continue;uSeen[ek]=1;uniq.push(expanded[ei]);
 }
 cards=uniq.slice(0,60);
-if(splitRoot)domHint=chainDesc(splitRoot)+' children['+kidsPattern(splitRoot)+']';
+if(splitRoot){
+  domHint=chainDesc(splitRoot)+' children['+kidsPattern(splitRoot)+']';
+  // v1.31: 화면의 총 N건과 주문번호 개수가 다를 때 자식별 글자수·주문번호 개수·footerHide 여부를 남긴다(내용 없음)
+  var kd=[];
+  for(var ki=0;ki<splitRoot.children.length&&ki<14;ki++){
+    var kk=splitRoot.children[ki];if(kk.nodeType!==1)continue;
+    var ktg=(kk.tagName||'').toUpperCase();if(ktg==='SCRIPT'||ktg==='STYLE')continue;
+    var kt=cl(etext(kk));
+    kd.push(tagCls(kk)+'(len'+kt.length+'/no'+orderNoCntOf(kt)+')');
+  }
+  kidsDiag=kd.join(',');
+}
 else if(cards.length>0){
   var multi=null;
   for(var mi=0;mi<cards.length;mi++){if(orderNoCntOf(cards[mi].raw||cards[mi].text||'')>=2){multi=cards[mi];break;}}
@@ -817,6 +883,7 @@ var totalCount=tm?parseInt(tm[1],10):-1;
 var orderNoCnt=orderNoCntOf(rawBody);
 return JSON.stringify({url:location.href,title:document.title||'',cardCount:cards.length,
   textLen:combined.length,totalCount:totalCount,orderNoCnt:orderNoCnt,domHint:domHint,
+  kidsDiag:kidsDiag,accDiag:accDiag,
   busy:!!document.querySelector('[aria-busy="true"],[class*="loading"]:not([style*="display: none"]),[class*="spinner"]'),
   sample:combined.replace(/\s+/g,' ').slice(0,220),cards:cards,text:combined.slice(0,60000)});
 }catch(e){return JSON.stringify({url:location.href,title:'',cardCount:0,textLen:0,busy:false,sample:'',cards:[],text:''});}})()"""
@@ -838,9 +905,13 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
      * (v1.30: 롯데 onlineOrder 처럼 4건이 한 래퍼 카드로 들어와도 주문별로 파싱되게 한다)
      * 주문번호가 1개 이하면 원문 그대로 1개를 돌려준다.
      */
+    private val ORDER_NO_START = Regex("주문\\s*번호\\s*:?\\s*[A-Za-z0-9-]{6,}")
+
     fun splitMultiOrderText(text: String): List<String> {
         if (text.isBlank()) return emptyList()
-        val starts = Regex("주문\\s*번호").findAll(text).map { it.range.first }.toList()
+        // v1.31: '주문번호' 뒤에 실제 주문번호(영숫자 6자 이상)가 오는 것만 주문 경계로 본다
+        //   (안내문 "주문번호 단위로…" 에서 잘못 쪼개지지 않게)
+        val starts = ORDER_NO_START.findAll(text).map { it.range.first }.toList()
         if (starts.size < 2) return listOf(text)
         val out = mutableListOf<String>()
         for (i in starts.indices) {
@@ -854,6 +925,63 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
     /** mergeCollected 와 같은 기준(쓰레기·유효 주문)을 통과해 실제로 담기는 건수. */
     fun validCount(items: List<Purchase>): Int =
         items.count { !ImportParser.isJunkItem(it) && ImportParser.isValidOrder(it) }
+
+    /**
+     * 파싱은 됐는데 유효 주문 필터에서 떨어진 항목의 사유 요약 (v1.31).
+     * 상품명·금액 같은 내용은 남기지 않고 구조(글자수·유무·상태어·걸린 규칙 이름)만 남긴다.
+     * 예: 탈락3건 #1[noName/noPrice/noVoucher nameLen=0 price=없음 voucher=없음 orderNo=있음 status="주문완료"]
+     */
+    fun dropDiag(items: List<Purchase>): String {
+        val dropped = items.filter { ImportParser.isJunkItem(it) || !ImportParser.isValidOrder(it) }
+        if (dropped.isEmpty()) return ""
+        val parts = dropped.take(8).mapIndexed { idx, p ->
+            val why = mutableListOf<String>()
+            val junk = ImportParser.junkRule(p)
+            if (junk.isNotBlank()) why.add("junk=" + junk)
+            if (!ImportParser.isValidOrder(p)) {
+                val okName = p.name.isNotBlank() && !ImportParser.isUiTextName(p.name)
+                val okPrice = p.priceUsd > 0.0 || p.priceKrw > 0.0
+                val okVoucher = p.voucherNo.isNotBlank()
+                if (!okName) why.add("noName")
+                if (!okPrice) why.add("noPrice")
+                if (!okVoucher) why.add("noVoucher")
+            }
+            val ui = if (ImportParser.isUiTextName(p.name)) "(ui)" else ""
+            "#" + (idx + 1) + "[" + why.joinToString("/") +
+                " nameLen=" + p.name.length + ui +
+                " price=" + (if (p.priceUsd > 0.0 || p.priceKrw > 0.0) "있음" else "없음") +
+                " voucher=" + (if (p.voucherNo.isNotBlank()) "있음" else "없음") +
+                " orderNo=" + (if (p.orderNo.isNotBlank()) "있음" else "없음") +
+                " status=\"" + p.status.take(12).ifBlank { "-" } + "\"]"
+        }
+        val more = if (dropped.size > parts.size) " 외 " + (dropped.size - parts.size) + "건" else ""
+        return "탈락" + dropped.size + "건 " + parts.joinToString(" ") + more
+    }
+
+    /**
+     * 페이지 진단 꼬리말 (v1.31): 화면 통계와 드롭 사유를 한 줄로 만든다. 내용(상품명)은 넣지 않는다.
+     *  - 화면의 총 N건보다 적게 파싱되면 주문번호 개수·DOM 힌트·자식별 (len/no)·아코디언 힌트
+     *  - 파싱된 항목이 유효 주문 기준에서 탈락하면 dropDiag
+     */
+    fun pageDiagTail(
+        totalCount: Int, orderNoCnt: Int, domHint: String, kidsDiag: String, accDiag: String,
+        items: List<Purchase>
+    ): String {
+        val parts = mutableListOf<String>()
+        val validN = validCount(items)
+        val short = totalCount > 0 && items.size < totalCount
+        if (short) {
+            parts.add("총" + totalCount + "건중" + items.size + "건·주문번호" + orderNoCnt + "개")
+            if (domHint.isNotBlank()) parts.add("DOM " + domHint.take(140))
+        } else if (totalCount > 0 && orderNoCnt > 0 && orderNoCnt != totalCount) {
+            parts.add("총" + totalCount + "건·주문번호" + orderNoCnt + "개")
+        }
+        if (short && kidsDiag.isNotBlank()) parts.add("자식 " + kidsDiag.take(180))
+        if (accDiag.isNotBlank() && (short || (totalCount > 0 && orderNoCnt != totalCount)))
+            parts.add("아코디언 " + accDiag.take(120))
+        if (items.isNotEmpty() && validN < items.size) parts.add(dropDiag(items))
+        return if (parts.isEmpty()) "" else "·" + parts.joinToString("·")
+    }
 
     /**
      * 수집 결과 분류: 하나라도 담겼으면 ok, 방문한 모든 주문내역이 '총 0건' 명시면 zero, 아니면 empty.

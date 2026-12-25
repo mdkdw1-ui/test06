@@ -572,4 +572,150 @@ class OrderTabsTest {
         assertEquals(OrderTabs.validCount(listOf(invalid, valid)), collected.size)
         assertTrue(OrderTabs.validCount(listOf(invalid)) == 0 && collected.isNotEmpty())
     }
+
+    // ---- v1.31: 롯데 모바일 주문 아코디언(dt 요약 + 숨은 dd 상세) 읽기 · 탈락 사유 진단 ----
+
+    private val lotteAccordionCardText = listOf(
+        "주문번호 2609650000000000 2026.12.20 결제금액 \$120.00 주문완료",
+        "교환권번호", "26096500001234567", "주문완료",
+        "설화수", "윤조에센스 90ml", "옵션", "1개",
+        "판매가", "\$120.00", "정상가", "\$140.00",
+        "출국일", "2027.02.15", "출국정보", "16:05 / MU268 / 인천공항 T1",
+        "주문상세", "취소신청"
+    ).joinToString("\n")
+
+    private fun lotteAccordionBlock(orderNo: String, voucher: String, name: String, price: String): String = """
+===ITEM===
+NAMEHINT: [설화수] $name
+ORDERMETA: 주문번호 $orderNo 2026.12.20 결제금액 $price 주문완료 | 교환권번호 | 주문완료 | 출국일 | 2027.02.15 | 출국정보 | 16:05 / MU268 / 인천공항 T1
+주문번호 $orderNo 2026.12.20 결제금액 $price 주문완료
+교환권번호
+$voucher
+주문완료
+설화수
+$name
+옵션
+1개
+판매가
+$price
+정상가
+${'$'}140.00
+출국일
+2027.02.15
+출국정보
+16:05 / MU268 / 인천공항 T1
+주문상세
+취소신청
+""".trimIndent()
+
+    @Test
+    fun readPageJsReadsLotteHiddenAccordionDetailAndLeavesAccordionDiagnostics() {
+        val js = OrderTabs.readPageJs()
+        // 숨은 dd(textContent)를 텍스트 노드 줄로 펼쳐 읽고, 아코디언 dl을 카드로 만든다
+        listOf("flatText", ".new_order_history .accordion_list > dl", "orderProductList .name",
+            ".unit_info .brand", "accDiag", "kidsDiag", "dl.accordion×", "nodeType===3").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+        // 주문번호 경계는 '주문번호 + 실제 번호(영숫자 6자 이상)'만 센다
+        assertTrue(js.contains("주문\\s*번호\\s*:?\\s*[A-Za-z0-9-]{6,}"))
+        // 아코디언 카드 분기는 신세계(li.frmSel) 다음, 일반 카드 스캔보다 먼저 와야 한다
+        assertTrue(js.indexOf("flatText") < js.indexOf("var all=document.querySelectorAll('li,article,tr,div,section')"))
+    }
+
+    @Test
+    fun lotteAccordionCardsWithHiddenDetailAreAllValidOrders() {
+        // 실기기에서는 dt 요약(결제금액 줄)만 읽혀 파싱된 3건이 전부 유효 주문에서 탈락했다.
+        // dd 상세(상품명·가격·교환권번호)를 합친 카드 4장은 모두 유효 주문이어야 한다.
+        val blocks = listOf(
+            lotteAccordionBlock("2609650000000000", "26096500001234567", "윤조에센스 90ml", "\$120.00"),
+            lotteAccordionBlock("2609650000000001", "26096500011234567", "우드 세이지 앤 씨 솔트 코롱 100ml", "\$95.50"),
+            lotteAccordionBlock("2609650000000002", "26096500021234567", "갈색병 세럼 50ml", "\$88.00"),
+            lotteAccordionBlock("2609650000000003", "26096500031234567", "생유산균 골드 100포", "\$21.40")
+        )
+        val payload = blocks.joinToString("\n") + "\n===FULL===\n총 4건\n" + lotteAccordionCardText
+        val items = ImportParser.parse(payload, "롯데면세점", channelHint = "온라인", forceChannel = true)
+        assertEquals(4, items.size)
+        assertEquals(4, OrderTabs.validCount(items))
+        assertEquals(
+            setOf("2609650000000000", "2609650000000001", "2609650000000002", "2609650000000003"),
+            items.map { it.orderNo }.toSet()
+        )
+        assertEquals(
+            setOf("26096500001234567", "26096500011234567", "26096500021234567", "26096500031234567"),
+            items.map { it.voucherNo }.toSet()
+        )
+        val first = items.first { it.orderNo == "2609650000000000" }
+        assertEquals("윤조에센스 90ml", first.name)
+        assertEquals("설화수", first.brand)
+        assertEquals(120.0, first.priceUsd, 0.001)
+        assertEquals(140.0, first.listPriceUsd, 0.001)
+        assertEquals("2027-02-15", first.pickupDate)
+        assertEquals("MU268", first.flightNo)
+        assertEquals("16:05", first.departureTime)
+        assertEquals("주문완료", first.status)
+        assertEquals("롯데면세점", first.store)
+        assertEquals("온라인", first.channel)
+        items.forEach { assertTrue(it.orderNo.isNotBlank() && it.priceUsd > 0.0) }
+    }
+
+    @Test
+    fun splitMultiOrderTextIgnoresGuidanceSentenceWithOrderNumberWord() {
+        // 안내문 "주문번호 단위로 …"는 주문 경계가 아니다
+        val single = "주문번호 2609650000000000 2026.12.20 결제금액 \$120.00\n주문번호 단위로 출입국정보가 변경됩니다."
+        val parts = OrderTabs.splitMultiOrderText(single)
+        assertEquals(1, parts.size)
+        assertEquals(single, parts[0])
+        // 진짜 주문번호 2개는 그대로 쪼갠다
+        val two = "주문번호 2609650000000000 2026.12.20\n주문번호 2609650000000001 2026.12.19"
+        assertEquals(2, OrderTabs.splitMultiOrderText(two).size)
+    }
+
+    @Test
+    fun dropDiagNamesStructuralReasonsWithoutLeakingProductName() {
+        val nameOnly = Purchase(name = "아주비싼특정상품명입니다", channel = "온라인", orderNo = "2609650000000001",
+            status = "주문완료")
+        val junk = Purchase(name = "마이픽", priceUsd = 1.0, channel = "온라인")
+        val good = Purchase(name = "윤조에센스 90ml", priceUsd = 120.0, channel = "온라인", orderNo = "2609650000000002")
+        val items = listOf(nameOnly, junk, good)
+        assertEquals(1, OrderTabs.validCount(items))
+        val diag = OrderTabs.dropDiag(items)
+        assertTrue(diag.contains("탈락2건"))
+        assertTrue(diag.contains("noPrice"))
+        assertTrue(diag.contains("noVoucher"))
+        assertTrue(diag.contains("junk=mypick"))
+        assertTrue(diag.contains("nameLen="))
+        assertTrue(diag.contains("orderNo=있음"))
+        assertTrue(diag.contains("status=\"주문완료\""))
+        // 상품명 원문은 진단에 남기지 않는다
+        assertFalse(diag.contains("아주비싼특정상품명입니다"))
+        assertFalse(diag.contains("윤조에센스"))
+        // 모두 유효하면 빈 문자열
+        assertEquals("", OrderTabs.dropDiag(listOf(good)))
+    }
+
+    @Test
+    fun pageDiagTailReportsUnderCountKidsAccordionAndDropReasons() {
+        val url = OrderTabs.lottePages[0].url
+        assertTrue(url.isNotBlank())
+        val invalid = Purchase(name = "이름만", channel = "온라인", orderNo = "2609650000000001")
+        val under = OrderTabs.pageDiagTail(
+            totalCount = 4, orderNoCnt = 3, domHint = "html>body>div children[article.newType.footerHide×1]",
+            kidsDiag = "article.newType.footerHide(len980/no3)", accDiag = "dl×4[len178/no1]",
+            items = listOf(invalid)
+        )
+        assertTrue(under, under.contains("총4건중1건"))
+        assertTrue(under, under.contains("주문번호3개"))
+        assertTrue(under, under.contains("DOM html>body>div"))
+        assertTrue(under, under.contains("자식 article.newType.footerHide(len980/no3)"))
+        assertTrue(under, under.contains("아코디언 dl×4"))
+        assertTrue(under, under.contains("탈락1건"))
+        // 건수가 맞고 모두 유효하면 아무것도 붙이지 않는다
+        val okItems = (1..4).map {
+            Purchase(name = "윤조에센스 90ml", priceUsd = 120.0, orderNo = "260965000000000$it")
+        }
+        assertEquals("", OrderTabs.pageDiagTail(4, 4, "dl.accordion×4", "", "dl×4[len178/no1]", okItems))
+        // 총건수가 없어도 탈락은 보고한다
+        val dropOnly = OrderTabs.pageDiagTail(-1, 0, "", "", "", listOf(invalid))
+        assertTrue(dropOnly, dropOnly.contains("탈락1건"))
+    }
 }

@@ -21,7 +21,8 @@ object ImportParser {
     private val krwWonRe = Regex("(?:₩|KRW)\\s*([0-9][0-9,]{2,})", RegexOption.IGNORE_CASE)
     private val dateRe = Regex("(20\\d{2})[-./년]\\s*(\\d{1,2})[-./월]\\s*(\\d{1,2})")
     private val flightRe = Regex("\\b([A-Z]{2}\\d{3,4})\\b")
-    private val timeRe = Regex("(?:출발|탑승|출국시간)[^0-9]{0,8}([01]?\\d|2[0-3]):([0-5]\\d)")
+    // v1.31: 롯데 모바일 출입국정보 라벨은 "출국정보"(값 예: "16:05 / MU268 / 인천공항 T1")
+    private val timeRe = Regex("(?:출발|탑승|출국\\s*시간|출국\\s*정보|출국\\s*일시)[^0-9]{0,8}([01]?\\d|2[0-3]):([0-5]\\d)")
 
     // 받은/끝난 상태를 먼저 본다 (주문완료와 같이 적힌 카드에서 완료를 놓치지 않게)
     // "인도장 도착"·"운송중"·"상품준비중"은 아직 받지 않은 진행 상태다.
@@ -37,7 +38,8 @@ object ImportParser {
         "주문접수", "결제대기", "출국대기",
         // 신세계 주문상태: 상품이동중·상품미인도·미인도반입은 아직 받지 않은 주의/진행 상태
         // ("미인도"가 "상품미인도"를 품으므로 더 긴 단어를 먼저 둔다)
-        "상품이동중", "상품미인도", "미인도반입", "미인도", "미수령"
+        // 롯데 모바일 주문상태 '상품이동'은 '상품이동중'과 별개 단어라 뒤에 둔다
+        "상품이동중", "상품이동", "상품미인도", "미인도반입", "미인도", "미수령"
     )
     private val statusWords = receivedWords + activeWords
 
@@ -218,19 +220,26 @@ object ImportParser {
         else -> null
     }
 
-    fun isJunkItem(p: Purchase): Boolean {
+    fun isJunkItem(p: Purchase): Boolean = junkRule(p).isNotBlank()
+
+    /**
+     * isJunkItem 으로 걸린 규칙 이름 (v1.31 진단용 — 상품명은 남기지 않고 규칙 이름만).
+     * 안 걸리면 "".
+     */
+    fun junkRule(p: Purchase): String {
         val n = (p.brand + " " + p.name).lowercase().replace(Regex("\\s+"), " ").trim()
         val compact = n.replace(" ", "")
-        if (n.isBlank() || compact == "ssgdf" || compact.startsWith("ssgdf")) return true
+        if (n.isBlank() || compact == "ssgdf" || compact.startsWith("ssgdf")) return "ssgdf"
         // 마이픽 안내 자체는 제외하되, 안내 문구와 실제 주문이 같은
         // 컨테이너에 있어 상품명에 약한 안내 단어가 섞인 경우는 살린다
-        if (compact.contains("마이픽") || compact.contains("mypick")) return true
+        if (compact.contains("마이픽") || compact.contains("mypick")) return "mypick"
         val weakKw = junkKw.filter { it !in listOf("ssgdf서비스", "ssgdf 서비스", "마이픽", "mypick") }
-        if (weakKw.any { compact == it.replace(" ", "") }) return true
+        weakKw.firstOrNull { compact == it.replace(" ", "") }?.let { return "kw:" + it }
         if (p.priceUsd in 0.01..1.0 && p.priceKrw <= 0 &&
             (n.contains("서비스") || n.contains("픽") || n.contains("쿠폰") ||
-                weakKw.any { compact.contains(it.replace(" ", "")) })) return true
-        return p.name.length <= 2 && p.brand.isBlank()
+                weakKw.any { compact.contains(it.replace(" ", "")) })) return "servicePrice"
+        if (p.name.length <= 2 && p.brand.isBlank()) return "shortName"
+        return ""
     }
 
     /**
@@ -336,7 +345,9 @@ object ImportParser {
 
         val (saleUsd, listUsd) = usdPrices(body)
         val krw = krwPrice(body)
-        if ((saleUsd > 0 || krw > 0) && isTotalOnly(bodyLines)) return null
+        // v1.31: '결제금액 $x' 요약 줄이 있어도 상품명(NAMEHINT·본문)이 있으면 버리지 않는다.
+        //   (롯데 모바일 주문 아코디언 dt 요약에는 결제금액 줄이 있고 상품명은 접힌 dd 안에 있다)
+        //   상품명이 없으면 아래 name.isBlank() 에서 이미 버려진다.
 
         var brand = Regex("(?:브랜드|BRAND)[:\\s]*([^\\n|/]{1,30})", RegexOption.IGNORE_CASE)
             .find(body)?.groupValues?.get(1)?.trim() ?: ""
@@ -663,6 +674,8 @@ object ImportParser {
         val t = cleanName(name)
         if (t.length < 2 || t.length > 90) return true
         if (isUiTextName(t)) return true
+        // "최종 결제금액", "합계 $120" 같은 금액 요약 줄은 상품명이 아니다 (v1.31)
+        if (isTotalLine(t)) return true
         if (junkKw.any { t.lowercase().contains(it) }) return true
         if (usdRe.containsMatchIn(t) || krwRe.containsMatchIn(t) || krwWonRe.containsMatchIn(t)) return true
         if (dateRe.containsMatchIn(t)) return true
