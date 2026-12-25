@@ -342,4 +342,85 @@ class OrderTabsTest {
         assertTrue(js.contains("stateVal(li,'주문상태')"))
         assertTrue(js.contains(".stateList .state"))
     }
+
+    // ---- v1.28: 롯데 csContents(인도장/상품수령안내) 오클릭 방지 · 안내페이지 오인식 차단 ----
+
+    @Test
+    fun lotteCsContentsGuidePageIsNeverTreatedAsOrderPageOrSavedUrl() {
+        val cs = "https://m.kor.lps.lottedfs.com/kr/customer/csContents?prmr=01&scnd=05"
+        // 안내 페이지 주소는 가이드로 인식한다
+        assertTrue(OrderTabs.isGuideUrl(cs))
+        assertTrue(OrderTabs.isGuideUrl("https://m.kor.lps.lottedfs.com/kr/customer/csContents?prmr=01&scnd=04"))
+        assertTrue(OrderTabs.isGuideUrl("https://www.ssgdfs.com/kr/customer/faq"))
+        assertEquals(false, OrderTabs.isGuideUrl(OrderTabs.lottePages[0].url))
+        assertEquals(false, OrderTabs.isGuideUrl(OrderTabs.lottePages[1].url))
+        assertEquals(false, OrderTabs.isGuideUrl(OrderTabs.shinsegaeUrls[0]))
+        // csContents·로그인·홈은 주문내역 화면이 아니다
+        assertEquals(false, OrderTabs.isOrderPageUrl("롯데면세점", cs))
+        assertEquals(false, OrderTabs.isOrderPageUrl("롯데면세점", OrderTabs.LOTTE_LOGIN_URL))
+        assertEquals(false, OrderTabs.isOrderPageUrl("롯데면세점", OrderTabs.LOTTE_HOME_URL))
+        assertEquals(false, OrderTabs.isOrderPageUrl("신세계면세점", cs))
+        assertTrue(OrderTabs.isOrderPageUrl("롯데면세점", OrderTabs.lottePages[0].url))
+        assertTrue(OrderTabs.isOrderPageUrl("롯데면세점", OrderTabs.lottePages[1].url + "?intPeriodSet=6"))
+        assertTrue(OrderTabs.isOrderPageUrl("신세계면세점", OrderTabs.shinsegaeUrls[2] + "#hashPage1/srch_term=6"))
+        assertTrue(OrderTabs.isOrderPageUrl("신라면세점", OrderTabs.SHILLA_ORDER_URL))
+        assertTrue(OrderTabs.isOrderPageUrl("현대면세점", OrderTabs.HYUNDAI_ORDER_URL))
+        // 실기기 안내 페이지 머리글("인도장/상품수령안내 이전 검색 장바구니 …")은 안내 페이지로 본다
+        val head = "인도장/상품수령안내 이전 검색 장바구니 4 인도장안내 상품수령안내 인천국제공항 T1 서편 인도장 T1 탑승동"
+        assertTrue(OrderTabs.isGuidePageHead(head))
+        assertEquals(false, OrderTabs.isGuidePageHead("주문내역 전체 주문완료 인도완료 취소 주문번호 2026122400001111 윤조에센스 \$120"))
+    }
+
+    @Test
+    fun orderWalkNavigationBlocksGuideAndSameSiteEscapeButAllowsOrderAndLogin() {
+        val online = OrderTabs.lottePages[0].url
+        val cs = "https://m.kor.lps.lottedfs.com/kr/customer/csContents?prmr=01&scnd=05"
+        // csContents(인도장 안내)로 나가는 클릭은 차단
+        assertTrue(OrderTabs.shouldBlockOrderNav("롯데면세점", online, cs))
+        // 다른 롯데 페이지(같은 사이트)로 나가는 이동도 차단
+        assertTrue(OrderTabs.shouldBlockOrderNav("롯데면세점", online, "https://m.kor.lottedfs.com/kr/shopmain/home"))
+        // 같은 주문내역 경로(기간 쿼리·해시 포함)는 통과
+        assertEquals(false, OrderTabs.shouldBlockOrderNav("롯데면세점", online, online + "?intPeriodSet=6"))
+        assertEquals(false, OrderTabs.shouldBlockOrderNav("롯데면세점", online, online + "#top"))
+        // 로그인 화면(만료 감지)은 통과
+        assertEquals(false, OrderTabs.shouldBlockOrderNav("롯데면세점", online,
+            "https://m.kor.lps.lottedfs.com/kr/member/login?beforeLoginCheckYn=Y"))
+        // 신세계: 현재 주문내역 주소는 통과, 다른 주소·안내 페이지는 차단
+        val sg = OrderTabs.shinsegaePages[0].url
+        assertEquals(false, OrderTabs.shouldBlockOrderNav("신세계면세점", sg, sg + "#hashPage1/srch_term=6"))
+        assertTrue(OrderTabs.shouldBlockOrderNav("신세계면세점", sg, OrderTabs.shinsegaePages[2].url))
+        assertTrue(OrderTabs.shouldBlockOrderNav("신세계면세점", sg, "https://www.ssgdfs.com/kr/customer/faq"))
+        // 기대 주소가 비어 있으면(직접 순회 아님) 막지 않는다
+        assertEquals(false, OrderTabs.shouldBlockOrderNav("롯데면세점", "", cs))
+    }
+
+    @Test
+    fun expandPeriodJsHasGuardsAgainstCsContentsMisclickAndMixedPeriodLabel() {
+        val js = OrderTabs.expandPeriodJs()
+        // 다른 페이지로 가는 링크(csContents·고객센터·로그아웃)·다른 경로 폼은 누르지 않는다
+        listOf("BADURL", "csContents", "/customer/", "badLink", "badForm", "safeClick",
+            "notChrome", "filterBox", "location.pathname", "javascript:").forEach {
+            assertTrue("expandPeriodJs 에 '$it' 없음", js.contains(it))
+        }
+        // 기간 문구가 섞인 덩어리('6개월 / 전체')는 periodRank 가 -1 로 거른다
+        assertTrue(js.contains("t.length>8"))
+        assertTrue(js.contains("/[,+·&|\\/]/"))
+        assertTrue(js.contains("return -1"))
+        // 누른 요소 설명(clickedEl)을 돌려줘 다음 진단에서 무엇을 눌렀는지 알 수 있다
+        assertTrue(js.contains("clickedEl"))
+        assertTrue(js.contains("clicked:done.join(','),clickedEl:clickedEl"))
+        // 조회 버튼도 필터 영역 안의 것만 (헤더·푸터 제외)
+        assertTrue(js.contains("notChrome(b)"))
+    }
+
+    @Test
+    fun readPageJsBlocksGuidePagesBeforeParsingCards() {
+        val js = OrderTabs.readPageJs()
+        listOf("blocked:true", "csContents", "customer", "인도장/상품수령안내", "상품수령안내 이전",
+            "head0", "href0").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+        // 가드가 기존 카드 파싱보다 먼저 와야 한다
+        assertTrue(js.indexOf("blocked:true") < js.indexOf("li.frmSel"))
+    }
 }

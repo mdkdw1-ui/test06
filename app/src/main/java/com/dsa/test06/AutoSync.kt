@@ -52,9 +52,11 @@ object AutoSync {
         if (url.isNullOrBlank()) return
         val lower = url.lowercase()
         if (lower.contains("login") || lower.contains("signin")) return
-        val looksOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
-            .any { lower.contains(it) }
-        if (!looksOrder) return
+        // v1.28: 고객센터·인도장 안내(csContents 등)는 주문내역 URL로 저장하지 않는다
+        if (OrderTabs.isGuideUrl(url)) return
+        if (store == "롯데면세점" && !OrderTabs.isLotteOrderUrl(url)) return
+        if (store == "신세계면세점" && !OrderTabs.isShinsegaeOrderUrl(url)) return
+        if (!OrderTabs.isOrderPageUrl(store, url)) return
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString("order_url|$personId|$store", url)
             .apply()
@@ -69,7 +71,8 @@ object AutoSync {
             val safe = OrderTabs.safeLotteUrl(saved)
             return if (safe != null && OrderTabs.isLotteOrderUrl(safe)) safe else fallback
         }
-        return saved ?: fallback
+        // 안내페이지·로그인 주소가 저장돼 있으면 버리고 기본 주문내역 주소를 쓴다
+        return if (saved != null && OrderTabs.isOrderPageUrl(store, saved)) saved else fallback
     }
 
     fun scheduleDaily(context: Context) {
@@ -268,9 +271,24 @@ object AutoSync {
         var pageSpec: OrderTabs.PageSpec? = null
         var pageGen = 0
         var awaitingPage = false
+        // v1.28: 직접 URL 순회 중 주문내역을 벗어나는 이동(롯데 csContents 등) 차단·복귀 상태
+        var currentSpecUrl = ""
+        var lastOrderUrl = ""
+        var escapedRecoveredGen = -1
+        var skipExpandGen = -1
+        var extractScheduled = false
         fun tabCountText(): String =
             if (!tabsFound) "" else tabCounts.entries.joinToString(" · ") { it.key + " " + it.value + "건" }
         lateinit var web: WebView
+        // 지금 읽어야 하는 주문내역(spec) 화면 URL인지 (쿼리·해시 변경은 같은 화면으로 본다)
+        fun isExpectedOrderUrl(u: String): Boolean {
+            if (u.isBlank() || isLoginUrl(u) || OrderTabs.isGuideUrl(u)) return false
+            if (!OrderTabs.isOrderPageUrl(store, u)) return false
+            val exp = currentSpecUrl.substringBefore('#').substringBefore('?').trimEnd('/')
+            val base = u.substringBefore('#').substringBefore('?').trimEnd('/')
+            return exp.isBlank() || base.equals(exp, ignoreCase = true) || base.startsWith(exp, ignoreCase = true)
+        }
+        fun urlShort(u: String): String = u.substringAfter("://").take(64)
 
         var timeoutRunnable: Runnable? = null
         var lotteLoopRecovered = false
@@ -280,9 +298,11 @@ object AutoSync {
             finished = true
             try { timeoutRunnable?.let { handler.removeCallbacks(it) } } catch (e: Exception) { }
             try {
-                val curUrl = web.url ?: lastSeenUrl
-                PersonSessions.capture(context, profile.id, store, curUrl)
-                if (result == "ok") saveOrderUrl(context, profile.id, store, curUrl)
+                val liveUrl = web.url ?: lastSeenUrl
+                PersonSessions.capture(context, profile.id, store, liveUrl)
+                // 안내페이지가 저장 주문내역 URL로 남지 않도록 실제 주문내역 URL만 저장한다
+                val orderUrl = if (OrderTabs.isOrderPageUrl(store, liveUrl)) liveUrl else lastOrderUrl
+                if (result == "ok") saveOrderUrl(context, profile.id, store, orderUrl)
             } catch (e: Exception) { }
             awaitingPage = false
             try { web.stopLoading(); web.destroy() } catch (e: Exception) { }
@@ -302,7 +322,10 @@ object AutoSync {
             saveDiag(context, "[${profile.name} · $store] " +
                 (if (tabCountText().isNotBlank()) tabCountText() + "\n" else "") + diag.joinToString("\n"))
             if (collectedItems.isEmpty()) {
-                finish("empty", note = tabCountText() + " 확인 URL: ${lastSeenUrl.take(70)}" +
+                // 확인 URL은 안내 페이지가 아니라 마지막으로 본 실제 주문내역 URL을 적는다
+                val shownUrl = if (lastOrderUrl.isNotBlank() &&
+                    (lastSeenUrl.isBlank() || !OrderTabs.isOrderPageUrl(store, lastSeenUrl))) lastOrderUrl else lastSeenUrl
+                finish("empty", note = tabCountText() + " 확인 URL: ${shownUrl.take(70)}" +
                     if (diagText.isNotBlank()) "\n  진단: $diagText" else "")
                 return
             }
@@ -317,8 +340,14 @@ object AutoSync {
 
         fun readCurrentTab() {
             scrollStep(web, 0) {
-                readPage(web, store, currentTab) { items, pageDiag ->
+                readPage(web, store, currentTab) { items, pageDiag, blocked ->
                     if (pageDiag.isNotBlank()) diag.add(pageDiag)
+                    if (blocked) {
+                        // 안내 페이지(고객센터 등)는 주문 카드로 읽지 않는다
+                        if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                        if (currentTab.isBlank()) { tabQueue.clear(); finishCollect() } else nextTabFn()
+                        return@readPage
+                    }
                     if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
                     OrderTabs.mergeCollected(collectedItems, items)
                     // 탭 전환/AJAX가 늦어 0건이면 탭을 다시 눌러 한 번 더 읽는다
@@ -387,7 +416,9 @@ object AutoSync {
                                     JSONObject(s)
                                 } catch (e: Exception) { JSONObject() }
                                 val clicked = pobj.optString("clicked")
-                                if (clicked.isNotBlank()) diag.add(currentTab + " 기간확장(" + clicked + ")")
+                                val el = pobj.optString("clickedEl")
+                                val elNote = if (el.isNotBlank()) " ← " + el else ""
+                                if (clicked.isNotBlank()) diag.add(currentTab + " 기간확장(" + clicked + elNote + ")")
                             }
                             handler.postDelayed({ if (!finished) clickCurrentTab() }, 2800)
                         } else {
@@ -414,9 +445,30 @@ object AutoSync {
             }
         }
 
-        // ---- 신세계면세점: 4개 URL(온라인몰/오프라인 지점 × 출국장/입국장)을 직접 순회 ----
+        // ---- 직접 URL 순회(신세계 4개 URL · 롯데 온라인/지점 2개 URL) ----
         lateinit var nextPageFn: () -> Unit
         lateinit var onPageReady: (Int) -> Unit
+        lateinit var recoverToSpec: (Int) -> Unit
+        // 안내 페이지(csContents 등)로 이탈하면 주문내역 URL로 1회 복귀하고, 이탈 없이 다시 읽는다
+        recoverToSpec = { gen ->
+            if (!finished && gen == pageGen && currentSpecUrl.isNotBlank() && escapedRecoveredGen != gen) {
+                escapedRecoveredGen = gen
+                skipExpandGen = gen
+                awaitingPage = true
+                try { web.stopLoading() } catch (e: Exception) { }
+                handler.postDelayed({
+                    if (!finished && gen == pageGen) {
+                        web.loadUrl(currentSpecUrl)
+                        handler.postDelayed({
+                            if (awaitingPage && gen == pageGen && !finished) {
+                                awaitingPage = false
+                                onPageReady(gen)
+                            }
+                        }, 6500)
+                    }
+                }, 150)
+            }
+        }
         nextPageFn = {
             if (!finished) {
                 if (pageQueue.isEmpty()) {
@@ -427,10 +479,11 @@ object AutoSync {
                     pageSpec = spec
                     currentTab = spec.id
                     tabRetry = 0
+                    currentSpecUrl = spec.url
                     val gen = ++pageGen
                     val cur = web.url ?: ""
-                    if (cur.startsWith(spec.url)) {
-                        // 이미 이 주소의 화면이면 다시 불러오지 않고 바로 읽는다
+                    if (isExpectedOrderUrl(cur)) {
+                        // 이미 읽어야 할 주문내역 주소의 화면이면 다시 불러오지 않고 바로 읽는다
                         handler.postDelayed({ if (gen == pageGen && !finished) onPageReady(gen) }, 700)
                     } else {
                         awaitingPage = true
@@ -449,38 +502,85 @@ object AutoSync {
         onPageReady = { gen ->
             if (!finished && gen == pageGen) {
                 val cur = web.url ?: ""
+                val id = pageSpec?.id ?: ""
                 if (isLoginUrl(cur)) {
                     loginSeen++
                     finish("expired", note = "로그인 화면 감지")
+                } else if (currentSpecUrl.isNotBlank() && !isExpectedOrderUrl(cur)) {
+                    // 안내 페이지(csContents 등)로 넘어간 상태 → 파싱하지 않고 주문내역으로 복귀
+                    diag.add(id + " 주문내역 아님(" + urlShort(cur) + ") → 차단·복귀")
+                    if (escapedRecoveredGen != gen) {
+                        recoverToSpec(gen)
+                    } else {
+                        if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                        handler.postDelayed({ if (!finished && gen == pageGen) nextPageFn() }, 300)
+                    }
                 } else {
                     handler.postDelayed({
                         if (!finished && gen == pageGen) {
-                            web.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
-                                val pobj = try {
-                                    val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
-                                    JSONObject(s)
-                                } catch (e: Exception) { JSONObject() }
-                                val clicked = pobj.optString("clicked")
-                                diag.add((pageSpec?.id ?: "") + " 기간확장(" + clicked.ifBlank { "없음" } + ")")
+                            val beforeUrl = web.url ?: ""
+                            if (skipExpandGen == gen) {
+                                diag.add(id + " 기간확장 생략(복귀 직후) · URL " + urlShort(beforeUrl))
+                            } else {
+                                web.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+                                    val pobj = try {
+                                        val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                                        JSONObject(s)
+                                    } catch (e: Exception) { JSONObject() }
+                                    val clicked = pobj.optString("clicked")
+                                    val el = pobj.optString("clickedEl")
+                                    val elNote = if (el.isNotBlank()) " ← " + el else ""
+                                    diag.add(id + " 기간확장(" + clicked.ifBlank { "없음" } + elNote + ")")
+                                    diag.add(id + " 기간확장 전 URL " + urlShort(beforeUrl))
+                                }
                             }
                             // 6개월 라디오 클릭/해시 변경 뒤 AJAX 목록이 그려질 때까지 기다렸다가 읽는다
                             handler.postDelayed({
                                 if (!finished && gen == pageGen) {
-                                    AjaxWaiter.wait(web, handler, maxMs = 3200, initialDelayMs = 700) {
-                                        if (!finished && gen == pageGen) {
-                                            scrollStep(web, 0) {
-                                                if (!finished && gen == pageGen) {
-                                                    readPage(web, store, currentTab) { items, pageDiag ->
+                                    val afterUrl = web.url ?: ""
+                                    if (skipExpandGen != gen) diag.add(id + " 기간확장 후 URL " + urlShort(afterUrl))
+                                    if (currentSpecUrl.isNotBlank() && !isExpectedOrderUrl(afterUrl) && !isLoginUrl(afterUrl)) {
+                                        diag.add(id + " 주문내역 이탈(" + urlShort(afterUrl) + ") → 안내페이지 파싱 금지·재로드")
+                                        if (escapedRecoveredGen != gen) {
+                                            recoverToSpec(gen)
+                                        } else {
+                                            if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                                            nextPageFn()
+                                        }
+                                    } else {
+                                        AjaxWaiter.wait(web, handler, maxMs = 3200, initialDelayMs = 700) {
+                                            if (!finished && gen == pageGen) {
+                                                val nowUrl = web.url ?: ""
+                                                if (currentSpecUrl.isNotBlank() && !isExpectedOrderUrl(nowUrl) && !isLoginUrl(nowUrl)) {
+                                                    diag.add(id + " 읽기 직전 이탈(" + urlShort(nowUrl) + ") → 재로드")
+                                                    if (escapedRecoveredGen != gen) {
+                                                        recoverToSpec(gen)
+                                                    } else {
+                                                        if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                                                        nextPageFn()
+                                                    }
+                                                } else {
+                                                    scrollStep(web, 0) {
                                                         if (!finished && gen == pageGen) {
-                                                            if (pageDiag.isNotBlank()) diag.add(pageDiag)
-                                                            if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
-                                                            OrderTabs.mergeCollected(collectedItems, items)
-                                                            if (items.isEmpty() && tabRetry < 1) {
-                                                                tabRetry++
-                                                                diag.add(currentTab + " 0건이라 재시도")
-                                                                handler.postDelayed({ if (!finished) onPageReady(gen) }, 1200)
-                                                            } else {
-                                                                nextPageFn()
+                                                            readPage(web, store, currentTab) { items, pageDiag, blocked ->
+                                                                if (!finished && gen == pageGen) {
+                                                                    if (pageDiag.isNotBlank()) diag.add(pageDiag)
+                                                                    if (blocked) {
+                                                                        diag.add(id + " 안내페이지 차단 → 주문 카드로 읽지 않음")
+                                                                        if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                                                                        if (escapedRecoveredGen != gen) recoverToSpec(gen) else nextPageFn()
+                                                                        return@readPage
+                                                                    }
+                                                                    if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
+                                                                    OrderTabs.mergeCollected(collectedItems, items)
+                                                                    if (items.isEmpty() && tabRetry < 1) {
+                                                                        tabRetry++
+                                                                        diag.add(currentTab + " 0건이라 재시도")
+                                                                        handler.postDelayed({ if (!finished) onPageReady(gen) }, 1200)
+                                                                    } else {
+                                                                        nextPageFn()
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -506,6 +606,9 @@ object AutoSync {
             diag.clear()
             pageQueue.clear()
             pageSpec = null
+            currentSpecUrl = ""
+            escapedRecoveredGen = -1
+            skipExpandGen = -1
             val directPages = OrderTabs.pagesFor(store)
             if (directPages.isNotEmpty()) {
                 // 탭 클릭에 기대지 않고 확인한 주문내역 URL을 순서대로 직접 읽는다
@@ -518,16 +621,21 @@ object AutoSync {
             }
             // 기간을 전체로 넓힌 뒤 화면에 실제로 있는 탭만 골라 읽는다
             // (신세계: 온라인몰/출국장/입국장/오프라인 지점, 기본 기간 3개월)
+            val beforeUrl = web.url ?: ""
+            diag.add("기간확장 전 URL " + urlShort(beforeUrl))
             web.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
                 val pobj = try {
                     val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
                     JSONObject(s)
                 } catch (e: Exception) { JSONObject() }
                 val clicked = pobj.optString("clicked")
-                if (clicked.isNotBlank()) diag.add("기간확장(" + clicked + ")")
+                val el = pobj.optString("clickedEl")
+                val elNote = if (el.isNotBlank()) " ← " + el else ""
+                diag.add("기간확장(" + clicked.ifBlank { "없음" } + elNote + ")")
             }
             handler.postDelayed({
                 if (finished) return@postDelayed
+                diag.add("기간확장 후 URL " + urlShort(web.url ?: ""))
                 web.evaluateJavascript(OrderTabs.probeTabsJs()) { raw ->
                     if (finished) return@evaluateJavascript
                     val obj = try {
@@ -565,8 +673,13 @@ object AutoSync {
                 } catch (e: Exception) { return@evaluateJavascript }
                 val cur = json.optString("url")
                 if (cur.isNotBlank()) lastSeenUrl = cur
+                if (OrderTabs.isOrderPageUrl(store, cur)) lastOrderUrl = cur
                 val text = json.optString("text")
                 val lower = cur.lowercase()
+                // v1.28: 롯데 고객센터·인도장 안내(csContents 등) 페이지는 주문내역으로 오인하지 않는다
+                if (OrderTabs.isGuideUrl(cur) || OrderTabs.isGuidePageHead(text)) {
+                    return@evaluateJavascript
+                }
                 val links = mutableListOf<Pair<String, String>>()
                 json.optJSONArray("links")?.let { arr ->
                     for (i in 0 until arr.length()) {
@@ -582,14 +695,21 @@ object AutoSync {
                 }
                 val orderWords = listOf("주문내역", "주문/인도내역", "인도내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
                 val hasOrder = orderWords.any { text.contains(it) }
-                val urlOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
-                    .any { lower.contains(it) }
+                val urlOrder = when (store) {
+                    "롯데면세점" -> OrderTabs.isLotteOrderUrl(cur)
+                    "신세계면세점" -> OrderTabs.isShinsegaeOrderUrl(cur)
+                    else -> listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
+                        .any { lower.contains(it) }
+                }
                 val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
                 val hasTabs = text.contains("온라인") && text.contains("오프라인")
                 if (hasOrder && (urlOrder || text.contains("주문번호")) &&
                     (hasPrice || hasTabs || text.contains("면세품"))) {
                     saveOrderUrl(context, profile.id, store, cur)
-                    handler.postDelayed({ extract() }, 1000)
+                    if (!extracting && !extractScheduled) {
+                        extractScheduled = true
+                        handler.postDelayed({ extract() }, 1000)
+                    }
                     return@evaluateJavascript
                 }
                 val loggedIn = text.contains("로그아웃") ||
@@ -603,7 +723,7 @@ object AutoSync {
                     web.loadUrl(lastNav); return@evaluateJavascript
                 }
                 // 롯데도 로그인 화면을 벗어나면 모바일 온라인 주문내역 주소로 바로 이동한다 (PC 주소·/kr 게이트웨이는 루프)
-                if (store == "롯데면세점" && !OrderTabs.isLotteOrderUrl(cur) && !lower.contains("login")) {
+                if (store == "롯데면세점" && !OrderTabs.isLotteOrderUrl(cur) && !lower.contains("login") && !OrderTabs.isGuideUrl(cur)) {
                     navCount++; lastNav = OrderTabs.lottePages[0].url
                     web.loadUrl(lastNav); return@evaluateJavascript
                 }
@@ -645,8 +765,22 @@ object AutoSync {
                     view?.loadUrl(target)
                 }
             }
+            override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                if (request?.isForMainFrame != true || finished || !extracting) return false
+                val target = request.url?.toString() ?: return false
+                if (!OrderTabs.shouldBlockOrderNav(store, currentSpecUrl, target)) return false
+                // v1.28: 직접 순회 중 안내 페이지(csContents 등)로 나가는 이동을 막고 주문내역으로 복귀한다
+                val gen = pageGen
+                diag.add((pageSpec?.id ?: "") + " 이탈 차단(" + urlShort(target) + ")")
+                try { view?.stopLoading() } catch (e: Exception) { }
+                if (escapedRecoveredGen != gen) recoverToSpec(gen)
+                return true
+            }
             override fun onPageFinished(view: WebView?, u: String?) {
-                if (!u.isNullOrBlank()) lastSeenUrl = u
+                if (!u.isNullOrBlank()) {
+                    lastSeenUrl = u
+                    if (OrderTabs.isOrderPageUrl(store, u)) lastOrderUrl = u
+                }
                 CookieManager.getInstance().flush()
                 PersonSessions.capture(context, profile.id, store, u)
                 if (awaitingPage) {
@@ -694,6 +828,8 @@ object AutoSync {
         val js = "(function(){try{" +
             "var els=document.querySelectorAll('a,button');" +
             "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').replace(/\\s+/g,' ').trim();" +
+            "var h=(els[i].getAttribute&&els[i].getAttribute('href')||'').trim().toLowerCase();" +
+            "if(h&&h!=='#'&&h.indexOf('javascript:')!==0)continue;" +
             "if(t==='더보기'||t==='목록 더보기'){els[i].click();break;}}" +
             "window.scrollTo(0,(document.body?document.body.scrollHeight:0)*" + fractions[step] + ");" +
             "}catch(e){} return true;})()"
@@ -702,7 +838,7 @@ object AutoSync {
         }
     }
 
-    private fun readPage(web: WebView, store: String, tab: String, done: (List<Purchase>, String) -> Unit) {
+    private fun readPage(web: WebView, store: String, tab: String, done: (List<Purchase>, String, Boolean) -> Unit) {
         val js = "(function(){try{" +
             "function clean(t){return (t||'').replace(/[ \\t]+/g,' ').trim();}" +
             "var priceRe=/(US\\$|USD|\\$)\\s*[0-9]|[0-9,]{3,}\\s*원/;" +
@@ -733,6 +869,12 @@ object AutoSync {
                 val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
                 JSONObject(str)
             } catch (e: Exception) { JSONObject() }
+            // v1.28: 안내 페이지(csContents 등)는 주문 카드로 읽지 않는다
+            val pageUrlRaw = json.optString("url")
+            if (json.optBoolean("blocked") || OrderTabs.isGuideUrl(pageUrlRaw)) {
+                done(emptyList(), "안내페이지 차단(" + pageUrlRaw.substringAfter("://").take(60) + ")", true)
+                return@evaluateJavascript
+            }
             val sb = StringBuilder()
             json.optJSONArray("cards")?.let { cards ->
                 for (i in 0 until cards.length()) {
@@ -763,7 +905,7 @@ object AutoSync {
                 " 카드" + json.optInt("cardCount") + "·파싱" + items.size +
                 "건·글자" + json.optInt("textLen") + "·" + pageUrl +
                 "·\"" + json.optString("sample").take(60) + "\""
-            done(items, pageDiag)
+            done(items, pageDiag, false)
         }
     }
 

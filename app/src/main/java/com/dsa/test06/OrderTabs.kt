@@ -104,6 +104,77 @@ object OrderTabs {
         }
     }
 
+    // ---- v1.28: 롯데 고객센터/인도장 안내 페이지(csContents) 오인식 차단 ----
+    // 2026-12-25 실기기(v1.27): 기간확장 클릭이 '인도장/상품수령안내'
+    // (…/kr/customer/csContents?prmr=01&scnd=05)로 넘어가, 그 안내 화면을 주문 카드 1건으로
+    // 읽고 '확인 URL'에도 안내 페이지를 남겼다. 안내 페이지는 절대 주문 카드로 읽지 않는다.
+
+    /** 고객센터·인도장 안내(csContents 등) 페이지 주소인지. 로그인 페이지는 여기서 다루지 않는다. */
+    fun isGuideUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        val l = url.lowercase()
+        if (l.startsWith("javascript:") || l == "about:blank") return false
+        return l.contains("/customer/") || l.contains("cscontents") || l.contains("/wancm") ||
+            l.contains("/footer/") || l.contains("faq")
+    }
+
+    /** 그 면세점의 실제 주문내역 화면 주소인지 (안내·고객센터·로그인 페이지 제외). */
+    fun isOrderPageUrl(store: String, url: String): Boolean {
+        if (url.isBlank() || isLoginUrl(url) || isGuideUrl(url)) return false
+        val l = url.lowercase()
+        return when (store) {
+            "롯데면세점" -> isLotteOrderUrl(url)
+            "신세계면세점" -> isShinsegaeOrderUrl(url)
+            else -> listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
+                .any { l.contains(it) }
+        }
+    }
+
+    /**
+     * 페이지 맨 앞 텍스트가 고객센터/안내 페이지 머리글인지.
+     * 롯데 csContents(인도장/상품수령안내): "인도장/상품수령안내 이전 검색 장바구니 …"
+     */
+    fun isGuidePageHead(text: String): Boolean {
+        val head = text.replace(Regex("\\s+"), " ").trim().take(240)
+        if (head.isEmpty()) return false
+        if (head.contains("인도장/상품수령안내")) return true
+        if (head.contains("상품수령안내 이전") || head.contains("인도장 위치안내")) return true
+        return false
+    }
+
+    fun hostOf(url: String): String =
+        Regex("^https?://([^/?#]+)").find(url.trim())?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: ""
+
+    /** 같은 면세점 사이트(예: lottedfs.com, ssgdfs.com, shilladfs.com, hddfs.com)인지. */
+    fun isSameSite(a: String, b: String): Boolean {
+        fun siteKey(u: String): String {
+            val h = hostOf(u)
+            val parts = h.split('.')
+            return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else h
+        }
+        val ka = siteKey(a); val kb = siteKey(b)
+        return ka.isNotBlank() && ka == kb
+    }
+
+    /**
+     * 주문내역 URL을 직접 순회하는 중 메인 프레임 이동을 막아야 하는지.
+     *  - 로그인 화면은 통과(만료 감지)
+     *  - 지금 읽어야 하는 주문내역과 같은 경로(쿼리·해시 포함)면 통과
+     *  - 안내/고객센터 페이지(csContents 등)이거나 같은 사이트의 다른 페이지면 차단
+     */
+    fun shouldBlockOrderNav(store: String, expectedOrderUrl: String, targetUrl: String): Boolean {
+        if (targetUrl.isBlank() || expectedOrderUrl.isBlank()) return false
+        val low = targetUrl.trim().lowercase()
+        if (low.startsWith("javascript:") || low == "about:blank") return false
+        if (isLoginUrl(targetUrl)) return false
+        val exp = expectedOrderUrl.substringBefore('#').substringBefore('?').trimEnd('/')
+        val base = targetUrl.substringBefore('#').substringBefore('?').trimEnd('/')
+        if (exp.isNotBlank() && (base.equals(exp, ignoreCase = true) || base.startsWith(exp, ignoreCase = true))) return false
+        if (isGuideUrl(targetUrl)) return true
+        if (isSameSite(targetUrl, expectedOrderUrl)) return true
+        return false
+    }
+
     fun channelOf(tabId: String): String =
         tabSpecs.firstOrNull { it.id == tabId }?.channel
             ?: shinsegaePages.firstOrNull { it.id == tabId }?.channel
@@ -217,48 +288,140 @@ return JSON.stringify({found:true,tabs:Object.keys(f),text:hit.text,href:href,ur
      */
     fun expandPeriodJs(): String = """(function(){try{
 function norm(t){return (t||'').replace(/\s+/g,' ').trim();}
-function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=10&&r.height>=10;}
-var done=[];
+function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden'||parseFloat(s.opacity||'1')===0)return false;var r=e.getBoundingClientRect();return r.width>=10&&r.height>=10;}
+var done=[],clickedEl='';
 function fire(e){try{e.dispatchEvent(new Event('input',{bubbles:true}));}catch(_){}
   try{e.dispatchEvent(new Event('change',{bubbles:true}));}catch(_){}
   try{e.dispatchEvent(new Event('blur',{bubbles:true}));}catch(_){}}
+// 2026-12-25 v1.27 실기기: 기간확장이 롯데 고객센터 '인도장/상품수령안내'
+// (…/kr/customer/csContents?prmr=01&scnd=05) 링크를 눌러 주문내역을 벗어났다.
+// 그래서 (1) 헤더·푸터·내비·배너는 건드리지 않고 (2) 기간/조회 필터 영역 안에서만
+// (3) '6개월 / 전체' 처럼 기간 문구가 섞인 덩어리는 거르고 (4) 다른 페이지로 가는
+// href 링크·다른 경로로 보내는 폼은 절대 누르지 않는다.
+var BADURL=/\/customer\/|cscontents|wancm|\/member\/login|\/member\/logout|logout/i;
+function notChrome(e){
+  if(!e||!e.closest)return true;
+  return !e.closest('header,nav,footer,aside,[role=navigation],[class*="gnb"],[class*="footer"],[class*="header"],[class*="quick"],[class*="banner"],[class*="topmenu"],[class*="bottommenu"]');
+}
+function filterBox(e){
+  if(!e||!e.closest)return null;
+  var p=e.closest('form,dl,[class*="period"],[class*="term"],[class*="filter"],[class*="search"],[class*="month"],[class*="date"],[id*="period"],[id*="term"],[id*="filter"],[id*="search"],[id*="month"],[id*="date"]');
+  if(!p)return null;
+  var pt=norm(p.innerText||p.textContent||'');
+  if(pt.length>900)return null;
+  return p;
+}
+function periodCtx(e){
+  var b=filterBox(e);
+  if(b)return norm(b.innerText||b.textContent||'');
+  var p=e.parentElement,ctx='';
+  for(var d=0;d<4&&p;d++){
+    var pt=norm(p.innerText||p.textContent||'');
+    if(pt.length>1200)break;
+    ctx+=' '+pt;
+    if(/기간|개월|년|조회기간|최근/.test(pt))return ctx;
+    p=p.parentElement;
+  }
+  return '';
+}
+function badForm(e){
+  var f=e&&e.closest?e.closest('form'):null;if(!f)return false;
+  var act=(f.getAttribute('action')||'').trim();if(!act)return false;
+  var low=act.toLowerCase();
+  if(low.indexOf('javascript:')===0)return BADURL.test(low);
+  var abs=act;try{abs=new URL(act,location.href).href;}catch(_){return true;}
+  if(BADURL.test(abs.toLowerCase()))return true;
+  try{var u=new URL(abs,location.href);
+    var curP=(location.pathname||'').replace(/\/+$/,'')||'/';
+    var tgP=(u.pathname||'').replace(/\/+$/,'')||'/';
+    if(u.host!==location.host||tgP!==curP)return true;
+  }catch(_){return true;}
+  return false;
+}
+function badLink(e){
+  if(!e)return false;
+  if(badForm(e))return true;
+  var a=e.closest?e.closest('a[href]'):null;
+  if(a){
+    var raw=(a.getAttribute('href')||'').trim();
+    var low=raw.toLowerCase();
+    if(raw&&raw!=='#'&&low.indexOf('javascript:')!==0&&low.charAt(0)!=='#'){
+      var abs=raw;try{abs=new URL(raw,location.href).href;}catch(_){}
+      var al=abs.toLowerCase();
+      if(BADURL.test(al))return true;
+      try{var u=new URL(abs,location.href);
+        var curP=(location.pathname||'').replace(/\/+$/,'')||'/';
+        var tgP=(u.pathname||'').replace(/\/+$/,'')||'/';
+        if(u.host!==location.host||tgP!==curP)return true;
+      }catch(_){return true;}
+    } else if(low.indexOf('javascript:')===0&&BADURL.test(low))return true;
+  }
+  var on='';
+  for(var n=e,k=0;n&&k<3;n=n.parentElement,k++){on+=' '+((n.getAttribute&&n.getAttribute('onclick'))||'');}
+  if(BADURL.test(on)||/location\s*\.\s*(href|replace|assign)\s*=/i.test(on)||/window\.open\s*\(/i.test(on))return true;
+  return false;
+}
+function elemDesc(e){
+  if(!e)return '';
+  var cls=((e.className||'')+'').split(/\s+/).filter(Boolean).slice(0,2).join('.');
+  var a=e.closest?e.closest('a[href]'):null;
+  var h=a?(a.getAttribute('href')||''):'';
+  return (e.tagName||'').toLowerCase()+(e.id?'#'+e.id:'')+(cls?'.'+cls:'')+(h?' href='+h.slice(0,48):'');
+}
+function safeClick(e){
+  if(!e||badLink(e))return false;
+  try{e.click();}catch(_){}
+  return true;
+}
 function periodRank(t){
   t=norm(t).replace(/\s+/g,'');
+  if(!t||t.length>8||/[,+·&|\/]/.test(t))return -1;
   if(/^(전체|전체기간|모든기간|전기간|최대)$/.test(t))return 100;
-  var m=t.match(/(\d+)\s*년/);if(m)return parseInt(m[1])*12;
-  m=t.match(/(\d+)\s*개월/);if(m)return parseInt(m[1]);
+  if(/^최근(전체|전체기간|모든기간)$/.test(t))return 100;
+  var m=t.match(/^(\d+)(년|개월|주|일)$/);
+  if(m){
+    var n=parseInt(m[1],10);
+    if(m[2]==='년')return n*12;
+    if(m[2]==='개월')return n;
+    if(m[2]==='주')return Math.max(1,Math.floor(n/4));
+    return 1;
+  }
   return -1;
 }
 // 0) 신세계: button.btTerm#srchTermBtn(기본 3개월)을 열어 6개월 라디오를 고른다.
 //    6개월 라디오 클릭 즉시 URL 해시가 srch_term=6 으로 바뀌며 조회된다.
 var termPicked=false;
 var termBtn=document.querySelector('#srchTermBtn,button.btTerm');
-if(termBtn){
+if(termBtn&&vis(termBtn)&&!badLink(termBtn)){
   var termTxt=norm(termBtn.innerText||termBtn.textContent||'');
-  if(!/6\s*개월|전체/.test(termTxt)){try{termBtn.click();}catch(_){}}
+  if(!/6\s*개월|전체/.test(termTxt)){safeClick(termBtn);}
   var rds=document.querySelectorAll('input[type=radio]');
   for(var q=0;q<rds.length;q++){
     var rEl=rds[q],rLab=null;
     if(rEl.id){try{rLab=document.querySelector('label[for="'+rEl.id+'"]');}catch(_){}}
     if(!rLab&&rEl.closest)rLab=rEl.closest('label');
     var rTxt=norm((rLab?rLab.innerText||rLab.textContent:'')+' '+(rEl.value||'')+' '+(rEl.getAttribute('aria-label')||''));
-    if(/6\s*개월/.test(rTxt)){
+    if(/6\s*개월/.test(rTxt)&&rTxt.length<=30&&!badLink(rLab||rEl)){
       try{(rLab||rEl).click();}catch(_){}
       if(!rEl.checked){try{rEl.click();}catch(_){}}
-      termPicked=true;done.push('기간:6개월');break;
+      termPicked=true;done.push('기간:6개월');clickedEl=elemDesc(rLab||rEl);break;
     }
   }
   if(!termPicked){
     var labs=document.querySelectorAll('label,button,a,span,li');
     for(var q2=0;q2<labs.length;q2++){
       var lTxt=norm(labs[q2].innerText||labs[q2].textContent||'');
-      if(/^6\s*개월$/.test(lTxt)&&vis(labs[q2])){try{labs[q2].click();}catch(_){};termPicked=true;done.push('기간:6개월');break;}
+      if(/^6\s*개월$/.test(lTxt)&&vis(labs[q2])&&notChrome(labs[q2])&&periodCtx(labs[q2])&&!badLink(labs[q2])){
+        if(safeClick(labs[q2])){termPicked=true;done.push('기간:6개월');clickedEl=elemDesc(labs[q2]);}
+        break;
+      }
     }
   }
 }
-// 1) 기간 select: 현재 선택보다 긴 옵션이 있으면 가장 긴 쪽(전체 포함)으로
+// 1) 기간 select: 현재 선택보다 긴 옵션이 있으면 가장 긴 쪽(전체 포함)으로 (기간 필터 영역 안에서만)
 var sels=document.querySelectorAll('select');
 for(var i=0;i<sels.length;i++){
+  if(!vis(sels[i])||!notChrome(sels[i])||!filterBox(sels[i])||badLink(sels[i]))continue;
   var best=null,br=-1,hasPeriod=false,curRank=-1;
   for(var k=0;k<sels[i].options.length;k++){
     var ot=norm(sels[i].options[k].text||''),r=periodRank(ot);
@@ -270,13 +433,13 @@ for(var i=0;i<sels.length;i++){
     sels[i].value=best.value;fire(sels[i]);done.push('select:'+norm(best.text));
   }
 }
-// 2) 날짜 입력칸: 시작일을 오래전으로, 종료일을 오늘로
+// 2) 날짜 입력칸: 시작일을 오래전으로, 종료일을 오늘로 (기간 필터 영역 안에서만)
 var today=new Date(),iso=function(d){return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);};
 var inputs=document.querySelectorAll('input');
 for(var j=0;j<inputs.length;j++){
   var inp=inputs[j],key=((inp.id||'')+' '+(inp.name||'')+' '+(inp.placeholder||'')+' '+(inp.getAttribute('aria-label')||'')).toLowerCase();
   var isDate=inp.type==='date'||/date|날짜|기간|시작|종료|from|to|start|end|bgn|begin/.test(key);
-  if(!isDate||inp.type==='hidden')continue;
+  if(!isDate||inp.type==='hidden'||!vis(inp)||!notChrome(inp)||!filterBox(inp)||badLink(inp))continue;
   var isStart=/start|from|bgn|begin|시작|부터/.test(key);
   var isEnd=/end|to|종료|까지/.test(key)&&!isStart;
   if(!isStart&&!isEnd)continue;
@@ -284,24 +447,27 @@ for(var j=0;j<inputs.length;j++){
   if(inp.type!=='date'&&/\d{4}\.\d{2}\.\d{2}/.test(inp.value||''))val=val.replace(/-/g,'.');
   if(inp.value!==val){inp.value=val;fire(inp);done.push((isStart?'시작일':'종료일')+val);}
 }
-// 3) 기간 칩/라디오: 전체 > 5년 > 2년 > 1년 > 6개월 > 3개월 순, 기간 문맥 안에서만
+// 3) 기간 칩/라디오: 전체 > 5년 > 2년 > 1년 > 6개월 > 3개월 순, 기간 필터 영역 안에서만
+//    ('6개월 / 전체' 같은 섞인 문구, 다른 페이지로 가는 링크는 절대 누르지 않는다)
 if(!termPicked){
 var cand=[];
 var els=document.querySelectorAll('a,button,label,li,span,div,[role=tab],input[type=radio]');
 for(var n=0;n<els.length;n++){
-  var e=els[n];if(e.closest&&e.closest('header,nav,footer'))continue;if(!vis(e))continue;
+  var e=els[n];if(!notChrome(e)||!vis(e)||badLink(e))continue;
   var t=norm(e.innerText||e.textContent||'');
-  if(t.length>14)continue;
+  if(t.length>10)continue;
   var r=periodRank(t.replace(/^최근\s*/,'').replace(/\s*이내$/,''));
   if(r<=0)continue;
   // 상태 '전체' 같은 다른 필터의 '전체'를 누르지 않게 기간 문맥 확인
-  var ctx='',p=e.parentElement;
-  for(var d=0;d<4&&p;d++){ctx+=norm(p.innerText||p.textContent||'')+' ';p=p.parentElement;}
-  if(!/기간|개월|년|조회/.test(ctx))continue;
+  var ctx=periodCtx(e);if(!ctx)continue;
+  if(!/기간|개월|년|조회|최근/.test(ctx))continue;
   if(r>=100&&!/개월|년|기간/.test(ctx))continue;
-  cand.push({e:e,t:t,r:r});
+  var tag=(e.tagName||'').toUpperCase();
+  var clk=(tag==='A'||tag==='BUTTON'||tag==='LABEL'||tag==='INPUT'||e.getAttribute('role')==='tab'||e.getAttribute('onclick'))?1:0;
+  var kids=e.querySelectorAll?e.querySelectorAll('*').length:0;
+  cand.push({e:e,t:t,r:r,clk:clk,kids:kids});
 }
-cand.sort(function(a,b){return b.r-a.r;});
+cand.sort(function(a,b){if(b.r!==a.r)return b.r-a.r;if(b.clk!==a.clk)return b.clk-a.clk;return a.kids-b.kids;});
 if(cand.length){
   var top=cand[0];
   var cls=(top.e.className&&top.e.className.toString())||'';
@@ -309,17 +475,19 @@ if(cand.length){
     (top.e.getAttribute&&(top.e.getAttribute('aria-selected')==='true'||top.e.getAttribute('aria-checked')==='true'));
   var inp=top.e.querySelector&&top.e.querySelector('input[type=radio]');
   if(inp&&inp.checked)already=true;
-  if(!already){top.e.click();done.push('기간:'+top.t);}
+  if(!already){if(safeClick(top.e)){done.push('기간:'+norm(top.t));clickedEl=elemDesc(top.e);}}
 }
 }
-// 4) 조회/검색 버튼
+// 4) 조회/검색 버튼: 기간 필터 영역 안의 버튼만, 다른 페이지로 가는 링크는 누르지 않는다
 if(done.length&&!termPicked){setTimeout(function(){
-  var bs=document.querySelectorAll('button,a,input[type=button],input[type=submit]');
-  for(var m=0;m<bs.length;m++){var b=bs[m];if(b.closest&&b.closest('header,nav,footer'))continue;if(!vis(b))continue;
-  var bt=norm(b.innerText||b.value||'');if(bt==='조회'||bt==='검색'||bt==='조회하기'||bt==='검색하기'||bt==='주문조회'){b.click();break;}}
+  var bs=document.querySelectorAll('button,input[type=button],input[type=submit],a');
+  for(var m=0;m<bs.length&&m<250;m++){var b=bs[m];if(!notChrome(b)||!vis(b)||badLink(b))continue;
+    if((b.tagName||'').toUpperCase()==='A'){var bh=(b.getAttribute('href')||'').trim().toLowerCase();if(bh&&bh.indexOf('javascript:')!==0&&bh!=='#')continue;}
+    if(!filterBox(b))continue;
+    var bt=norm(b.innerText||b.value||'');if(bt==='조회'||bt==='검색'||bt==='조회하기'||bt==='검색하기'||bt==='주문조회'){safeClick(b);break;}}
 },700);}
-return JSON.stringify({clicked:done.join(',')});
-}catch(e){return JSON.stringify({clicked:''});}})()"""
+return JSON.stringify({clicked:done.join(','),clickedEl:clickedEl});
+}catch(e){return JSON.stringify({clicked:'',clickedEl:''});}})()"""
 
     /**
      * 현재 화면을 카드 단위로 읽는다.
@@ -327,6 +495,12 @@ return JSON.stringify({clicked:done.join(',')});
      * 비면 textContent로도 읽는다. 진단용 url/cardCount/sample도 돌려준다.
      */
     fun readPageJs(): String = """(function(){try{
+// v1.28: 고객센터·인도장 안내 페이지(csContents)는 주문 카드로 읽지 않는다
+var href0=(location.href||'');
+var head0=(document.body?(document.body.innerText||document.body.textContent||''):'').replace(/\s+/g,' ').trim().slice(0,180);
+if(/\/customer\/|csContents|\/wAncm/i.test(href0)||head0.indexOf('인도장/상품수령안내')>=0||head0.indexOf('상품수령안내 이전')>=0||head0.indexOf('인도장 위치안내')>=0){
+  return JSON.stringify({url:href0,title:document.title||'',cardCount:0,textLen:0,busy:false,sample:head0.slice(0,80),cards:[],text:'',blocked:true});
+}
 function cl(t){return (t||'').replace(/[ \t]+/g,' ').trim();}
 function etext(e){var t=e.innerText||'';if(cl(t).length<8)t=e.textContent||'';return t;}
 function junk(t){

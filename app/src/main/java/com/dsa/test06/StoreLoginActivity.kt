@@ -57,9 +57,44 @@ class StoreLoginActivity : AppCompatActivity() {
     private var pageGen = 0
     private var awaitingPage = false
     private var lotteLoopRecovered = false
+    // v1.28: 직접 URL 순회 중 주문내역을 벗어나는 이동(롯데 csContents 등) 차단·복귀 상태
+    private var currentSpecUrl = ""
+    private var escapedRecoveredGen = -1
+    private var skipExpandGen = -1
 
     private fun tabCountText(): String =
         if (!tabsFound) "" else tabCounts.entries.joinToString(" · ") { it.key + " " + it.value + "건" }
+
+    private fun urlShort(u: String): String = u.substringAfter("://").take(64)
+
+    /** 지금 읽어야 하는 주문내역(spec) 화면 URL인지 (쿼리·해시 변경은 같은 화면으로 본다) */
+    private fun isExpectedOrderUrl(u: String): Boolean {
+        if (u.isBlank() || AutoSync.isLoginUrl(u) || OrderTabs.isGuideUrl(u)) return false
+        if (!OrderTabs.isOrderPageUrl(storeName, u)) return false
+        val exp = currentSpecUrl.substringBefore('#').substringBefore('?').trimEnd('/')
+        val base = u.substringBefore('#').substringBefore('?').trimEnd('/')
+        return exp.isBlank() || base.equals(exp, ignoreCase = true) || base.startsWith(exp, ignoreCase = true)
+    }
+
+    /** 안내페이지(csContents 등)로 이탈했으면 주문내역 URL로 1회 복귀하고 기간확장 없이 다시 읽는다 */
+    private fun recoverToSpec(gen: Int) {
+        if (isFinishing || gen != pageGen || currentSpecUrl.isBlank() || escapedRecoveredGen == gen) return
+        escapedRecoveredGen = gen
+        skipExpandGen = gen
+        awaitingPage = true
+        try { webView.stopLoading() } catch (e: Exception) { }
+        handler.postDelayed({
+            if (!isFinishing && gen == pageGen) {
+                webView.loadUrl(currentSpecUrl)
+                handler.postDelayed({
+                    if (awaitingPage && gen == pageGen && !isFinishing) {
+                        awaitingPage = false
+                        onPageReady(gen)
+                    }
+                }, 6500)
+            }
+        }, 150)
+    }
 
     // 주문내역으로 가는 링크 후보 (앞쪽일수록 우선)
     private val orderLinkTexts = listOf(
@@ -115,6 +150,17 @@ class StoreLoginActivity : AppCompatActivity() {
                         view?.loadUrl(target)
                     }
                 }
+            }
+            override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                if (request?.isForMainFrame != true || isFinishing || !extracting) return false
+                val target = request.url?.toString() ?: return false
+                if (!OrderTabs.shouldBlockOrderNav(storeName, currentSpecUrl, target)) return false
+                // v1.28: 직접 순회 중 안내 페이지(csContents 등)로 나가는 이동을 막고 주문내역으로 복귀한다
+                val gen = pageGen
+                diag.add((pageSpec?.id ?: "") + " 이탈 차단(" + urlShort(target) + ")")
+                try { view?.stopLoading() } catch (e: Exception) { }
+                if (escapedRecoveredGen != gen) recoverToSpec(gen)
+                return true
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
@@ -221,8 +267,14 @@ class StoreLoginActivity : AppCompatActivity() {
 
         val orderWords = listOf("주문내역", "주문/인도내역", "인도내역", "주문·취소", "구매내역", "쇼핑내역", "주문번호", "교환권")
         val hasOrderWord = orderWords.any { text.contains(it) }
-        val urlLooksOrder = listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
-            .any { lowerUrl.contains(it) }
+        // v1.28: 안내 페이지(csContents 등)는 주문내역으로 오인하지 않는다
+        if (OrderTabs.isGuideUrl(url) || OrderTabs.isGuidePageHead(text)) return
+        val urlLooksOrder = when (storeName) {
+            "롯데면세점" -> OrderTabs.isLotteOrderUrl(url)
+            "신세계면세점" -> OrderTabs.isShinsegaeOrderUrl(url)
+            else -> listOf("order", "history", "purchase", "mypage", "my-page", "mylotte", "myshilla", "myhd")
+                .any { lowerUrl.contains(it) }
+        }
         val hasPrice = Regex("(?:US\\$|USD|\\$)\\s*[0-9]").containsMatchIn(text)
 
         // 이미 주문내역 목록 화면이면 자동으로 읽어온다 (같은 주소는 한 번만)
@@ -336,6 +388,9 @@ class StoreLoginActivity : AppCompatActivity() {
         diag.clear()
         pageQueue.clear()
         pageSpec = null
+        currentSpecUrl = ""
+        escapedRecoveredGen = -1
+        skipExpandGen = -1
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
         val directPages = OrderTabs.pagesFor(storeName)
@@ -355,7 +410,8 @@ class StoreLoginActivity : AppCompatActivity() {
                 JSONObject(s)
             } catch (e: Exception) { JSONObject() }
             val clicked = pobj.optString("clicked")
-            if (clicked.isNotBlank()) diag.add("기간확장(" + clicked + ")")
+            val el = pobj.optString("clickedEl")
+            if (clicked.isNotBlank()) diag.add("기간확장(" + clicked + (if (el.isNotBlank()) " ← " + el else "") + ")")
         }
         handler.postDelayed({
             if (isFinishing) return@postDelayed
@@ -389,10 +445,11 @@ class StoreLoginActivity : AppCompatActivity() {
         pageSpec = spec
         currentTab = spec.id
         tabRetry = 0
+        currentSpecUrl = spec.url
         val gen = ++pageGen
         val cur = webView.url ?: ""
-        if (cur.startsWith(spec.url)) {
-            // 이미 이 주소의 화면이면 다시 불러오지 않고 바로 읽는다
+        if (isExpectedOrderUrl(cur)) {
+            // 이미 읽어야 할 주문내역 주소의 화면이면 다시 불러오지 않고 바로 읽는다
             handler.postDelayed({ if (gen == pageGen && !isFinishing) onPageReady(gen) }, 700)
         } else {
             awaitingPage = true
@@ -410,28 +467,73 @@ class StoreLoginActivity : AppCompatActivity() {
     private fun onPageReady(gen: Int) {
         if (isFinishing || gen != pageGen) return
         val cur = webView.url ?: ""
+        val id = pageSpec?.id ?: ""
         if (AutoSync.isLoginUrl(cur)) {
             collecting = false; extracting = false; awaitingPage = false
             autoExtractedUrls.clear()
             setGuide("로그인이 만료되었습니다. 다시 로그인하면 주문내역을 자동으로 읽어옵니다.")
             return
         }
+        if (currentSpecUrl.isNotBlank() && !isExpectedOrderUrl(cur)) {
+            // 안내 페이지(csContents 등)로 넘어간 상태 → 파싱하지 않고 주문내역으로 복귀
+            diag.add(id + " 주문내역 아님(" + urlShort(cur) + ") → 차단·복귀")
+            if (escapedRecoveredGen != gen) {
+                recoverToSpec(gen)
+            } else {
+                if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                handler.postDelayed({ if (!isFinishing && gen == pageGen) nextPage() }, 300)
+            }
+            return
+        }
         handler.postDelayed({
             if (isFinishing || gen != pageGen) return@postDelayed
-            setGuide((pageSpec?.id ?: "") + " 주문내역 확인 중...")
-            webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
-                val pobj = try {
-                    val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
-                    JSONObject(s)
-                } catch (e: Exception) { JSONObject() }
-                val clicked = pobj.optString("clicked")
-                diag.add((pageSpec?.id ?: "") + " 기간확장(" + clicked.ifBlank { "없음" } + ")")
+            setGuide(id + " 주문내역 확인 중...")
+            val beforeUrl = webView.url ?: ""
+            if (skipExpandGen == gen) {
+                diag.add(id + " 기간확장 생략(복귀 직후) · URL " + urlShort(beforeUrl))
+            } else {
+                webView.evaluateJavascript(OrderTabs.expandPeriodJs()) { praw ->
+                    val pobj = try {
+                        val s = JSONTokener(praw ?: "\"\"").nextValue() as? String ?: ""
+                        JSONObject(s)
+                    } catch (e: Exception) { JSONObject() }
+                    val clicked = pobj.optString("clicked")
+                    val el = pobj.optString("clickedEl")
+                    val elNote = if (el.isNotBlank()) " ← " + el else ""
+                    diag.add(id + " 기간확장(" + clicked.ifBlank { "없음" } + elNote + ")")
+                    diag.add(id + " 기간확장 전 URL " + urlShort(beforeUrl))
+                }
             }
             // 6개월 라디오 클릭/해시 변경 뒤 AJAX 목록이 그려질 때까지 기다렸다가 읽는다
             handler.postDelayed({
                 if (isFinishing || gen != pageGen) return@postDelayed
+                val afterUrl = webView.url ?: ""
+                if (skipExpandGen != gen) diag.add(id + " 기간확장 후 URL " + urlShort(afterUrl))
+                if (currentSpecUrl.isNotBlank() && !isExpectedOrderUrl(afterUrl) && !AutoSync.isLoginUrl(afterUrl)) {
+                    diag.add(id + " 주문내역 이탈(" + urlShort(afterUrl) + ") → 안내페이지 파싱 금지·재로드")
+                    if (escapedRecoveredGen != gen) {
+                        recoverToSpec(gen)
+                    } else {
+                        if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                        nextPage()
+                    }
+                    return@postDelayed
+                }
                 AjaxWaiter.wait(webView, handler, maxMs = 3200, initialDelayMs = 700) {
-                    if (!isFinishing && gen == pageGen) scrollStep(collectAuto, 0)
+                    if (!isFinishing && gen == pageGen) {
+                        val nowUrl = webView.url ?: ""
+                        if (currentSpecUrl.isNotBlank() && !isExpectedOrderUrl(nowUrl) && !AutoSync.isLoginUrl(nowUrl)) {
+                            diag.add(id + " 읽기 직전 이탈(" + urlShort(nowUrl) + ") → 재로드")
+                            if (escapedRecoveredGen != gen) {
+                                recoverToSpec(gen)
+                            } else {
+                                if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                                nextPage()
+                            }
+                        } else {
+                            scrollStep(collectAuto, 0)
+                        }
+                    }
                 }
             }, 1400)
         }, 600)
@@ -484,7 +586,8 @@ class StoreLoginActivity : AppCompatActivity() {
                                 JSONObject(s)
                             } catch (e: Exception) { JSONObject() }
                             val clicked = pobj.optString("clicked")
-                            if (clicked.isNotBlank()) diag.add(currentTab + " 기간확장(" + clicked + ")")
+                            val el = pobj.optString("clickedEl")
+                            if (clicked.isNotBlank()) diag.add(currentTab + " 기간확장(" + clicked + (if (el.isNotBlank()) " ← " + el else "") + ")")
                         }
                         handler.postDelayed({ if (!isFinishing) clickCurrentTab() }, 2800)
                     } else {
@@ -560,6 +663,8 @@ class StoreLoginActivity : AppCompatActivity() {
         val js = "(function(){try{" +
             "var els=document.querySelectorAll('a,button');" +
             "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').replace(/\\s+/g,' ').trim();" +
+            "var h=(els[i].getAttribute&&els[i].getAttribute('href')||'').trim().toLowerCase();" +
+            "if(h&&h!=='#'&&h.indexOf('javascript:')!==0)continue;" +
             "if(t==='더보기'||t==='목록 더보기'){els[i].click();break;}}" +
             "window.scrollTo(0,(document.body?document.body.scrollHeight:0)*" + f + ");" +
             "}catch(e){} return true;})()"
@@ -606,6 +711,22 @@ class StoreLoginActivity : AppCompatActivity() {
                 val str = JSONTokener(raw ?: "\"\"").nextValue() as? String ?: ""
                 JSONObject(str)
             } catch (e: Exception) { JSONObject() }
+            // v1.28: 안내 페이지(csContents 등)는 주문 카드로 읽지 않는다
+            val pageUrlRaw = json.optString("url")
+            if (json.optBoolean("blocked") || OrderTabs.isGuideUrl(pageUrlRaw)) {
+                diag.add((if (currentTab.isBlank()) "단일화면" else currentTab) +
+                    " 안내페이지 차단 → 주문 카드로 읽지 않음(" + pageUrlRaw.substringAfter("://").take(60) + ")")
+                if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                if (pageSpec != null) {
+                    val gen = pageGen
+                    if (escapedRecoveredGen != gen) recoverToSpec(gen) else if (!isFinishing) nextPage()
+                } else if (currentTab.isBlank()) {
+                    tabQueue.clear(); finishCollect()
+                } else {
+                    nextTab()
+                }
+                return@evaluateJavascript
+            }
             val fullText = json.optString("text")
             val sb = StringBuilder()
             val cards = json.optJSONArray("cards")
