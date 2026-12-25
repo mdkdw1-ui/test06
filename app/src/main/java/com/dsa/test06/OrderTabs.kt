@@ -188,6 +188,51 @@ for(var i=0;i<els.length;i++){var e=els[i];
 window.scrollTo(0,(document.body?document.body.scrollHeight:0)*""" + fraction + """);
 }catch(e){} return true;})()"""
 
+    /**
+     * 롯데 모바일 주문내역의 접힌 아코디언을 안전하게 펼친다 (v1.32).
+     *  - `.new_order_history` 안의 아코디언 dt 버튼/안전한 dt 앵커만 최대 8개 누른다.
+     *  - 다른 페이지로 가는 a[href]·onclick(location=, window.open, /customer/, csContents, orderDetail 등)은 절대 누르지 않는다.
+     *  - 이미 dt.on 이고 dd 내용이 있는 것은 건너뛴다.
+     * 반환 JSON: {tried, clicked, before(본문 textContent 길이), note}
+     */
+    fun expandAccordionJs(): String = """(function(){try{
+function vis(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=8&&r.height>=8;}
+var BADURL=/\/customer\/|cscontents|wancm|\/member\/login|\/member\/logout|logout|orderdetail/i;
+function badNav(e){
+  if(!e)return true;
+  var on='';for(var n=e,k=0;n&&k<4;n=n.parentElement,k++){on+=' '+((n.getAttribute&&n.getAttribute('onclick'))||'');}
+  if(BADURL.test(on)||/location\s*\.\s*(href|replace|assign)\s*=/i.test(on)||/window\.open\s*\(/i.test(on))return true;
+  var a=e.closest?e.closest('a[href]'):null;
+  if(a){var h=(a.getAttribute('href')||'').trim();var l=h.toLowerCase();
+    if(h&&h!=='#'&&l.indexOf('javascript:')!==0)return true;
+    if(l.indexOf('javascript:')===0&&BADURL.test(l))return true;
+    if((a.getAttribute('onclick')||'').trim()!=='')return true;}
+  var f=e.closest?e.closest('form'):null;
+  if(f){var act=(f.getAttribute('action')||'').trim();if(act&&act.toLowerCase().indexOf('javascript:')!==0)return true;}
+  return false;
+}
+var sel='.new_order_history .accordion_list > dl > dt > button, .new_order_history .accordionBox > dt > button, .new_order_history .accordion_list > dl > dt > a, .new_order_history .accordionBox > dt > a';
+var els=document.querySelectorAll(sel),tried=0,clicked=0,note=[];
+for(var i=0;i<els.length&&clicked<8;i++){
+  var e=els[i];
+  if(e.closest&&e.closest('.layerpop,[class*="layerpop"],[role="dialog"],.lotte_layer'))continue;
+  if(!vis(e))continue;
+  tried++;
+  var dt=e.parentElement||e;
+  if(badNav(e)){note.push('skip');continue;}
+  var dd=null,nx=dt.nextElementSibling;
+  for(var m=0;nx&&m<3;nx=nx.nextElementSibling,m++){if((nx.tagName||'').toUpperCase()==='DD'){dd=nx;break;}}
+  if(dt.classList&&dt.classList.contains('on')&&dd&&(dd.textContent||'').trim().length>40){continue;}
+  try{e.click();clicked++;note.push((e.tagName||'').toLowerCase());}catch(_){}
+}
+var body=document.body?(document.body.textContent||''):'';
+return JSON.stringify({tried:tried,clicked:clicked,before:body.length,note:note.slice(0,8).join(',')});
+}catch(e){return JSON.stringify({tried:0,clicked:0,before:0,note:''});}})()"""
+
+    /** 아코디언 펼침 뒤 상세 AJAX 로딩으로 본문 글자 수가 늘었는지 확인용. */
+    fun accordionLenJs(): String =
+        "(function(){try{var b=document.body;return JSON.stringify({len:b?(b.textContent||'').length:0});}catch(e){return JSON.stringify({len:0});}})()"
+
     fun hostOf(url: String): String =
         Regex("^https?://([^/?#]+)").find(url.trim())?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: ""
 
@@ -725,11 +770,14 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   sCards.push({name:name,img:isrc,link:prodLink(li),meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!isrc,
     structured:{voucher:voucher,branch:branch,depDate:depDate,depTime:depTime,flight:flight,status:status,usd:usd,krw:krw,date:pd}});
 }
-// v1.31: 롯데 모바일 주문내역(.newOrderStyle.new_order_history .accordion_list.acd_wide > dl)은 아코디언이다.
-//   dt(요약: 주문번호·날짜·결제금액)만 보이고 상품명·가격·교환권번호·주문상태·출입국정보는 접힌 dd(display:none) 안에 있다.
-//   innerText 로는 dd 가 빠져 '상품명·가격이 없는 요약 카드'만 읽혔고, 파싱된 항목이 유효 주문 기준(상품명+가격/교환권)을
-//   못 넘어 전부 탈락했다(2026-12-25 실기기: 카드3·파싱3건·인터넷면세점 주문 0건).
-//   dd 는 textContent(숨은 글자 포함)를 텍스트 노드 단위 줄로 펼쳐 읽어 한 주문의 카드로 합친다.
+// v1.31→v1.32: 롯데 모바일 주문내역(.newOrderStyle.new_order_history)은 접힌 상세(dd[display:none])를 쓴다.
+//   v1.31 은 .accordion_list > dl 만 골라 '주문번호/주문상품 셀렉터'가 없으면 조용히 건너뛰어 dl×3[] 로만 남았다
+//   (accInfo 를 continue 뒤에만 push 하는 진단 누락 + order.css 실측 구조와 다른 가정).
+//   order.css 실측: .accordion_list.acd_wide dd .answer_area(.infoListA/.infoTable) /
+//   dl.accordionBox.type03 dd .orderProdInfo / section .orderProdInfo > dl 등 상세 구조가 여러 가지라 모두 읽는다.
+//   dt(innerText 요약) + dd(textContent 전체, 숨김 포함)를 한 카드로 합치고, 주문번호가 dl 바깥(섹션 머리 등)에 있으면
+//   '주문번호가 1개뿐인 가장 가까운 조상'의 글자도 함께 붙인다.
+//   주문 신호가 없는 안내 아코디언은 카드로 만들지 않고 accDiag 에 dt/dd 길이·버튼·이벤트·data 속성만 남긴다(내용 없음).
 function flatText(el){
   if(!el)return '';
   var out=[];
@@ -742,44 +790,108 @@ function flatText(el){
   })(el);
   return out.join('\n');
 }
-var aCards=[],accInfo=[];
-var adls=document.querySelectorAll('.new_order_history .accordion_list > dl');
-for(var ai=0;ai<adls.length&&aCards.length<60;ai++){
-  var adl=adls[ai];
-  if(adl.closest&&adl.closest('.layerpop,[class*="layerpop"],[role="dialog"]'))continue;
+function dataAttrCnt(e){try{if(!e||!e.attributes)return 0;var n=0;for(var i=0;i<e.attributes.length;i++){var nm=(e.attributes[i].name||'').toLowerCase();if(nm.indexOf('data-')===0)n++;}return n;}catch(_){return 0;}}
+function onclickOf(e){try{var v='';for(var n=e,k=0;n&&k<3;n=n.parentElement,k++){v+=((n.getAttribute&&n.getAttribute('onclick'))||'');}return v.length?1:0;}catch(_){return 0;}}
+function hasProdSel(el){return !!(el&&el.querySelector&&el.querySelector('.orderProdInfo,.orderProductList,.orderProductList .name,.unit_info .name,.unit_info .brand,.exchangeNumber,.orderStatus,.priceArea,.textArea .name'));}
+var accPr=/(?:US\$|USD|\$)\s*[0-9]|[0-9][0-9,.]*\s*USD|[0-9,]{3,}\s*원/;
+var accWordRe=/교환\s*권\s*번호|주문\s*상태|출국\s*일|인도\s*완료|취소\s*완료|주문\s*완료|결제\s*완료|상품\s*준비|인도\s*장\s*도착/;
+var aCards=[],accD=[],aStrong=0;
+var accEls=[],accSeen=[];
+var accPick=document.querySelectorAll('.new_order_history .accordion_list > dl, .new_order_history .accordionBox, .new_order_history .orderProdInfo > dl');
+for(var a0=0;a0<accPick.length&&a0<60;a0++){if(accSeen.indexOf(accPick[a0])<0){accSeen.push(accPick[a0]);accEls.push(accPick[a0]);}}
+for(var ai=0;ai<accEls.length&&ai<40&&aCards.length<60;ai++){
+  var adl=accEls[ai];
+  if(adl.closest&&adl.closest('.layerpop,[class*="layerpop"],[role="dialog"],.lotte_layer'))continue;
   var adt=null,add=null;
   for(var ak=0;ak<adl.children.length;ak++){
-    var kc=adl.children[ak];
-    if(kc.nodeType!==1)continue;
+    var kc=adl.children[ak];if(kc.nodeType!==1)continue;
     var kn=(kc.tagName||'').toUpperCase();
     if(kn==='DT'&&!adt)adt=kc;else if(kn==='DD'&&!add)add=kc;
   }
+  var accBtn=adt?adt.querySelector('button'):null;
+  var accLnk=adt?adt.querySelector('a[href]'):null;
+  var dtLen=adt?((adt.textContent||'').length):0;
+  var ddLen=add?((add.textContent||'').length):0;
   var dtT=adt?cl(adt.innerText||adt.textContent||''):'';
   var ddT=add?flatText(add):'';
   var adT=cl((dtT?dtT+'\n':'')+ddT);
-  if(!adT)continue;
-  var adNo=orderNoCntOf(adT);
-  var hasProd=!!(add&&add.querySelector('.orderProdInfo,.orderProductList,.orderProductList .name'));
-  if(adNo<1&&!hasProd)continue;
+  var ctxS='',ctxNo=0;
+  var cp=adl.parentElement,cd=0;
+  while(cp&&cp!==document.body&&cd<6){
+    var ctc=(cp.textContent||'');
+    if(ctc.length>50000)break;
+    var cft=flatText(cp);
+    var cno=orderNoCntOf(cft);
+    if(cno===1){ctxS=cft.slice(0,1200);ctxNo=1;break;}
+    if(cno>1)break;
+    cp=cp.parentElement;cd++;
+  }
+  var sigT=cl((ctxS?ctxS+'\n':'')+adT);
+  var adNo=orderNoCntOf(sigT);
+  var adHasProd=hasProdSel(add||adl);
+  var adSig=adNo>0||adHasProd||(accPr.test(sigT)&&accWordRe.test(sigT));
+  var dtDiag='#'+(ai+1)+'{dt:'+dtLen+',dd:'+ddLen+',no:'+adNo+',btn:'+(accBtn?'button':(accLnk?'a':'0'))+
+    ',oc:'+onclickOf(accBtn||adt)+',data:'+dataAttrCnt(accBtn||adt)+',ctx:'+ctxNo+(adSig?'':',skip')+'}';
+  if(accD.length<8)accD.push(dtDiag);
+  if(!adSig||(!adT&&!ctxS))continue;
   var adNm='';
-  var adNmEl=add?add.querySelector('.orderProductList .name,.unit_info .name,.textArea .name'):null;
+  var adNmEl=(add||adl).querySelector('.orderProductList .name,.unit_info .name,.textArea .name,.orderProductList strong.name,strong.name');
   if(adNmEl)adNm=cl(adNmEl.textContent||adNmEl.innerText||'');
   if(adNm&&uiTextRe.test(cl(adNm)))adNm='';
   var adBr='';
-  var adBrEl=add?add.querySelector('.orderProductList .brand,.unit_info .brand,.textArea .brand'):null;
+  var adBrEl=(add||adl).querySelector('.orderProductList .brand,.unit_info .brand,.textArea .brand');
   var adBrT=adBrEl?cl(adBrEl.textContent||''):'';
   if(adBrT&&adBrT.length<=30&&!/\d{4,}/.test(adBrT)&&!uiTextRe.test(adBrT))adBr=adBrT;
   if(adNm&&adBr)adNm='['+adBr+'] '+adNm;
   var adImg='';
-  if(add){var adIms=add.querySelectorAll('img');
-    for(var ii=0;ii<adIms.length;ii++){var adS=goodSrc(adIms[ii]);if(adS){adImg=adS;break;}}}
-  aCards.push({name:adNm,img:adImg,link:prodLink(adl),meta:metaFromText(adT),text:adT.slice(0,2800),hi:!!adImg});
-  if(accInfo.length<10)accInfo.push('len'+adT.length+'/no'+adNo);
+  var adIms=(add||adl).querySelectorAll('img');
+  for(var ii=0;ii<adIms.length;ii++){var adS=goodSrc(adIms[ii]);if(adS){adImg=adS;break;}}
+  var cardT=cl((ctxS?ctxS.slice(0,800)+'\n':'')+adT).slice(0,2800);
+  aCards.push({name:adNm,img:adImg,link:prodLink(adl),meta:metaFromText(cardT),text:cardT,hi:!!adImg});
+  if(adNo>0||adHasProd)aStrong++;
 }
-var accDiag=adls.length?('dl×'+adls.length+'['+accInfo.join(',')+']'):'';
+// v1.32: 아코디언 후보가 없거나 모두 안내글이면(주문 상세가 숨은 dd 안에만 있는 경우) 섹션 단위(textContent 전체)로 한 번 더 읽는다.
+var lcCards=[],lcDiag='';
+if(aCards.length===0){
+  var lroots=[],lseen=[];
+  function lAdd(el){if(el&&lseen.indexOf(el)<0){lseen.push(el);lroots.push(el);}}
+  var lsecs=document.querySelectorAll('.new_order_history section');
+  for(var s0=0;s0<lsecs.length;s0++){
+    var sec=lsecs[s0];
+    if(sec.closest&&sec.closest('.layerpop,[class*="layerpop"],[role="dialog"],.lotte_layer'))continue;
+    var sft=flatText(sec);
+    if(orderNoCntOf(sft)===1&&(hasProdSel(sec)||accPr.test(sft)||accWordRe.test(sft)))lAdd(sec);
+  }
+  if(!lroots.length){
+    var lops=document.querySelectorAll('.new_order_history .orderProdInfo');
+    for(var o0=0;o0<lops.length;o0++){if(lops[o0].closest&&lops[o0].closest('.new_order_history section'))continue;lAdd(lops[o0]);}
+  }
+  for(var li0=0;li0<lroots.length&&lcCards.length<60;li0++){
+    var lr=lroots[li0];
+    var lft=flatText(lr);
+    if(!lft||lft.length<12||junk(lft))continue;
+    if(orderNoCntOf(lft)<1)continue;
+    var lnm='';
+    var lnmEl=lr.querySelector('.orderProductList .name,.unit_info .name,.textArea .name,strong.name');
+    if(lnmEl)lnm=cl(lnmEl.textContent||lnmEl.innerText||'');
+    if(lnm&&uiTextRe.test(cl(lnm)))lnm='';
+    var lbr='';
+    var lbrEl=lr.querySelector('.orderProductList .brand,.unit_info .brand,.textArea .brand');
+    var lbrT=lbrEl?cl(lbrEl.textContent||''):'';
+    if(lbrT&&lbrT.length<=30&&!/\d{4,}/.test(lbrT)&&!uiTextRe.test(lbrT))lbr=lbrT;
+    if(lnm&&lbr)lnm='['+lbr+'] '+lnm;
+    var limg='';
+    var lims=lr.querySelectorAll('img');
+    for(var li2=0;li2<lims.length;li2++){var lsrc=goodSrc(lims[li2]);if(lsrc){limg=lsrc;break;}}
+    lcCards.push({name:lnm,img:limg,link:prodLink(lr),meta:metaFromText(lft),text:lft.slice(0,2800),hi:!!limg});
+  }
+  if(lroots.length)lcDiag='sec'+lroots.length+'→'+lcCards.length;
+}
+var accDiag=(accEls.length?('dl×'+accEls.length+'['+accD.join(', ')+']'):'')+(lcDiag?(accEls.length?' | ':'')+lcDiag:'');
 var cards=[],seen={},domHint='',kidsDiag='';
 if(sCards.length>0){cards=sCards;domHint='li.frmSel×'+sCards.length;}
 else if(aCards.length>0){cards=aCards;domHint='dl.accordion×'+aCards.length;}
+else if(lcCards.length>0){cards=lcCards;domHint='section×'+lcCards.length;}
 else{
 var all=document.querySelectorAll('li,article,tr,div,section');
 for(var i=0;i<all.length&&cards.length<300;i++){
@@ -970,15 +1082,20 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
         val parts = mutableListOf<String>()
         val validN = validCount(items)
         val short = totalCount > 0 && items.size < totalCount
+        val over = totalCount > 0 && items.size > totalCount
         if (short) {
             parts.add("총" + totalCount + "건중" + items.size + "건·주문번호" + orderNoCnt + "개")
+            if (domHint.isNotBlank()) parts.add("DOM " + domHint.take(140))
+        } else if (over) {
+            // v1.32: 화면 총건수보다 많이 파싱된 경우를 진단에 남긴다 (예: 신세계 오프라인 지점 출국장 화면 12건·파싱13건)
+            parts.add("총" + totalCount + "건보다" + (items.size - totalCount) + "건많음(파싱" + items.size + "건·주문번호" + orderNoCnt + "개)")
             if (domHint.isNotBlank()) parts.add("DOM " + domHint.take(140))
         } else if (totalCount > 0 && orderNoCnt > 0 && orderNoCnt != totalCount) {
             parts.add("총" + totalCount + "건·주문번호" + orderNoCnt + "개")
         }
         if (short && kidsDiag.isNotBlank()) parts.add("자식 " + kidsDiag.take(180))
-        if (accDiag.isNotBlank() && (short || (totalCount > 0 && orderNoCnt != totalCount)))
-            parts.add("아코디언 " + accDiag.take(120))
+        if (accDiag.isNotBlank() && (short || over || (totalCount > 0 && orderNoCnt != totalCount)))
+            parts.add("아코디언 " + accDiag.take(320))
         if (items.isNotEmpty() && validN < items.size) parts.add(dropDiag(items))
         return if (parts.isEmpty()) "" else "·" + parts.joinToString("·")
     }
@@ -1023,8 +1140,16 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                 // 양쪽 다 식별자가 없는 옛 기록만 이름+금액(+구매일)이 같으면 같은 건으로 본다
                 e.purchaseDate.isBlank() || it.purchaseDate.isBlank() || e.purchaseDate == it.purchaseDate
             }
-            if (idx < 0) collected.add(it)
+            // v1.32: 같은 주문번호의 '주문 #번호' 요약 항목과 상세 항목은 같은 주문으로 묶는다
+            //   (요약 항목은 상세가 읽히면 상세 항목으로 바뀌고, 상세가 있으면 뒤늦은 요약 항목이 덮지 않는다)
+            val phIdx = if (idx < 0 && it.orderNo.isNotBlank()) collected.indexOfFirst { e ->
+                e.orderNo == it.orderNo &&
+                    (ImportParser.isPlaceholderName(e.name) != ImportParser.isPlaceholderName(it.name))
+            } else -1
+            val hit = if (idx >= 0) idx else phIdx
+            if (hit < 0) collected.add(it)
             else {
+                val matchedIdx = hit
                 // 같은 주문이 여러 탭/숨은 패널에 나오면 더 구체적인 구분을 대표로 삼고,
                 // 비어 있던 정보(주문번호·교환권·출국일·인도장·썸네일)는 서로 채운다
                 fun rank(c: String) = when (c) {
@@ -1034,13 +1159,16 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                     "온라인" -> 2
                     else -> 1
                 }
-                val old = collected[idx]
+                val old = collected[matchedIdx]
                 val base = if (rank(it.channel) > rank(old.channel)) it else old
                 val other = if (base === old) it else old
                 fun fill(a: String, b: String) = a.ifBlank { b }
                 // 버튼 문구로 잘못 읽힌 제목은 진짜 상품명으로 교체한다
                 if ((base.name.isBlank() || ImportParser.isUiTextName(base.name)) &&
                     other.name.isNotBlank() && !ImportParser.isUiTextName(other.name)) base.name = other.name
+                // v1.32: '주문 #번호' 요약 이름은 진짜 상세 이름이 있으면 교체한다
+                if (ImportParser.isPlaceholderName(base.name) && other.name.isNotBlank() &&
+                    !ImportParser.isUiTextName(other.name) && !ImportParser.isPlaceholderName(other.name)) base.name = other.name
                 base.orderNo = fill(base.orderNo, other.orderNo)
                 base.voucherNo = fill(base.voucherNo, other.voucherNo)
                 // 구매일과 같게 잘못 들어간 출국일은, 다른 쪽이 구매일과 다른 진짜 출국일이면 그 값으로 바꿔요
@@ -1064,7 +1192,7 @@ return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.len
                         (!base.isReceived() && !base.isCanceled() && statusRank(other.status) > statusRank(base.status)))) {
                     base.status = other.status
                 }
-                collected[idx] = base
+                collected[matchedIdx] = base
             }
         }
     }

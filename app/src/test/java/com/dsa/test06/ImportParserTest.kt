@@ -748,4 +748,57 @@ ORDERMETA: 주문번호 2609650000000000
         assertEquals("", ImportParser.junkRule(Purchase(name = "윤조에센스 90ml", priceUsd = 120.0)))
         assertTrue(ImportParser.junkRule(Purchase(name = "멤버십")).startsWith("kw:"))
     }
+
+
+    // ---- v1.32: 주문번호+상태만 읽힌 롯데 요약 카드 최소 보존 ----
+
+    @Test
+    fun summaryOnlyLotteCardGetsPlaceholderNameWithOrderNoAndStatus() {
+        val payload = """
+===ITEM===
+주문번호 2609650000000001
+2026.12.20
+설화수
+인도완료
+===ITEM===
+주문번호 2609650000000002
+2026.12.20
+취소완료
+===FULL===
+주문내역 총 2건
+""".trimIndent()
+        val items = ImportParser.parse(payload, "롯데면세점", channelHint = "온라인", forceChannel = true)
+        assertEquals(2, items.size)
+        assertEquals(2, OrderTabs.validCount(items))
+        assertEquals("롯데면세점 주문 #2609650000000001 (인도완료)", items[0].name)
+        assertEquals("2609650000000001", items[0].orderNo)
+        assertEquals("인도완료", items[0].status)
+        assertEquals("롯데면세점 주문 #2609650000000002 (취소완료)", items[1].name)
+        assertEquals("취소완료", items[1].status)
+        // 유효 주문으로 보존되므로 탈락 진단이 붙지 않는다
+        assertEquals("", OrderTabs.dropDiag(items))
+    }
+
+    @Test
+    fun plainNoPriceSummaryWithoutProductNameBecomesPlaceholder() {
+        val text = "주문내역 총 1건\n주문번호 2609650000000003\n2026.12.20\n설화수\n인도완료"
+        val items = ImportParser.parse(text, "롯데면세점", channelHint = "온라인", forceChannel = true)
+        assertEquals(1, items.size)
+        assertEquals("롯데면세점 주문 #2609650000000003 (인도완료)", items[0].name)
+        assertTrue(ImportParser.isValidOrder(items[0]))
+    }
+
+    @Test
+    fun sanitizeStoredPrefersRealDetailOverPlaceholderOfSameOrderNo() {
+        val today = java.time.LocalDate.of(2026, 12, 25)
+        val list = mutableListOf(
+            Purchase(name = "롯데면세점 주문 #2609650000000001 (인도완료)", orderNo = "2609650000000001",
+                store = "롯데면세점", person = "박현주", status = "인도완료"),
+            Purchase(name = "윤조에센스 90ml", orderNo = "2609650000000001", priceUsd = 120.0,
+                store = "롯데면세점", person = "박현주", status = "인도완료")
+        )
+        assertTrue(ImportParser.sanitizeStored(list, today))
+        assertEquals(1, list.size)
+        assertEquals("윤조에센스 90ml", list[0].name)
+    }
 }

@@ -564,7 +564,18 @@ class StoreLoginActivity : AppCompatActivity() {
                                 nextPage()
                             }
                         } else {
-                            scrollStep(collectAuto, 0)
+                            val readNow: () -> Unit = { scrollStep(collectAuto, 0) }
+                            // v1.32: 롯데는 읽기 전에 접힌 아코디언을 안전하게 펼쳐 지연 상세(dd)를 먼저 채운다
+                            if (storeName == "롯데면세점") {
+                                AccordionExpander.expand(webView, handler,
+                                    cancelled = { isFinishing || gen != pageGen }
+                                ) { note ->
+                                    if (!isFinishing && gen == pageGen) {
+                                        diag.add(id + " " + note)
+                                        readNow()
+                                    }
+                                }
+                            } else readNow()
                         }
                     }
                 }

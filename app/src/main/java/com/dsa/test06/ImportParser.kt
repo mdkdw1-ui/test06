@@ -138,16 +138,46 @@ object ImportParser {
         return uiContainsNames.any { c.contains(compactUi(it).lowercase()) }
     }
 
+    /** v1.32: 상태 값이 실제 주문 상태어(수령완료·인도완료·취소완료·주문완료 등)인지. */
+    fun isClearStatus(status: String): Boolean {
+        val c = status.replace(" ", "")
+        if (c.isBlank()) return false
+        return statusWords.any { c.contains(it) }
+    }
+
+    /**
+     * v1.32: 상세(가격·교환권·상품명)를 못 읽고 주문번호+상태만 읽힌 요약 카드의 표시 이름.
+     * 예) "롯데면세점 주문 #2609650000000001 (인도완료)"
+     */
+    fun placeholderName(store: String, orderNo: String, status: String = ""): String {
+        val s = store.ifBlank { "면세점" }
+        val base = if (orderNo.isNotBlank()) "$s 주문 #$orderNo" else "$s 주문"
+        val st = status.trim()
+        return if (st.isNotBlank()) "$base ($st)" else base
+    }
+
+    /** v1.32: placeholderName 으로 만든 요약 항목 이름인지. */
+    fun isPlaceholderName(name: String): Boolean {
+        val n = name.trim()
+        if (n.isEmpty()) return false
+        return n.contains(" 주문 #") || Regex("^\\S+ 주문 \\(.+").containsMatchIn(n)
+    }
+
     /**
      * 유효 주문 판정: 상품명·가격·교환권 중 최소 2개 이상 있어야 한다.
      * (신세계 오프라인 목록에 섞여 있는 빈/안내 li.frmSel 한 건이 '13건'으로 세어지던 문제 방지)
+     * v1.32: 주문번호 + 명확한 상태어(인도완료·취소완료·주문완료…)를 실제로 읽은 요약 카드는
+     *        가격·교환권이 아직 없어도 최소 1건으로 보존한다. (쓰레기 카드는 isJunkItem 단계에서 계속 차단)
      */
     fun isValidOrder(p: Purchase): Boolean {
         var score = 0
         if (p.name.isNotBlank() && !isUiTextName(p.name)) score++
         if (p.priceUsd > 0.0 || p.priceKrw > 0.0) score++
         if (p.voucherNo.isNotBlank()) score++
-        return score >= 2
+        if (score >= 2) return true
+        if (p.orderNo.isNotBlank() && isClearStatus(p.status) &&
+            p.name.isNotBlank() && !isUiTextName(p.name)) return true
+        return false
     }
 
     /**
@@ -183,6 +213,11 @@ object ImportParser {
                 e.name.isNotBlank() && p.name.isBlank() -> {
                     if (p.manualStatus) e.manualStatus = true
                     changed = true
+                }
+                // v1.32: 같은 주문의 '주문 #번호' 요약 항목보다 진짜 상세 항목을 남긴다
+                isPlaceholderName(e.name) && p.name.isNotBlank() && !isPlaceholderName(p.name) -> {
+                    if (e.manualStatus) p.manualStatus = true
+                    keep[idx] = p; changed = true
                 }
                 else -> {
                     var filled = false
@@ -359,7 +394,18 @@ object ImportParser {
             if (brand.isBlank()) brand = bracket.groupValues[1].trim()
             name = bracket.groupValues[2].trim()
         }
-        if (name.isBlank()) return null
+        // v1.32: 상세(가격·교환권) 없이 주문번호+상태만 읽힌 롯데 요약 카드는 버리지 않고 요약 이름으로 보존한다
+        val blockVoucher = findVoucherNo(metaBody)
+        val blockNoDetail = saleUsd <= 0 && krw <= 0 && blockVoucher.isBlank()
+        val weakSummaryName = hintName.isBlank() && name.length <= 3
+        if (name.isBlank() || (blockNoDetail && weakSummaryName)) {
+            val sumOrderNo = findOrderNo(metaBody).ifBlank { ctx.orderNo }
+            val sumStatus = detectStatus(metaBody)
+            if (blockNoDetail && sumOrderNo.isNotBlank() && isClearStatus(sumStatus)) {
+                name = placeholderName(detectStore(body, ctx.store), sumOrderNo, sumStatus)
+                brand = ""
+            } else if (name.isBlank()) return null
+        }
         // 가격 표기가 없는 오프라인 카드도 주문 메타가 있으면 수집한다
         if (saleUsd <= 0 && krw <= 0) {
             val hasMeta = findOrderNo(metaBody).isNotBlank() ||
@@ -395,7 +441,7 @@ object ImportParser {
             status = detectStatus(metaBody),
             departureTime = findDepartureTime(metaBody).ifBlank { ctx.departureTime },
             imageUrl = cleanImageUrl(hintImg, ctx.store),
-            voucherNo = findVoucherNo(metaBody),
+            voucherNo = blockVoucher,
             productUrl = cleanImageUrl(hintLink, ctx.store)
         )
     }
@@ -496,7 +542,17 @@ object ImportParser {
             val from = maxOf(0, idx - 8)
             val window = lines.subList(from, minOf(lines.size, idx + 6))
             val windowText = window.joinToString("\n")
-            var name = bestNameLine(window, idx - from) ?: continue
+            val windowStatus = detectStatus(windowText)
+            val windowVoucher = findVoucherNo(windowText)
+            val windowPrice = usdRe.containsMatchIn(windowText) || krwRe.containsMatchIn(windowText) ||
+                krwWonRe.containsMatchIn(windowText)
+            var name = bestNameLine(window, idx - from) ?: ""
+            // v1.32: 가격·교환권 없이 상품명이 없거나 3글자 이하 조각만 읽혔으면 주문번호+상태만 읽힌 요약 카드로 보고 이름을 채운다
+            if (!windowPrice && windowVoucher.isBlank() &&
+                (name.isBlank() || name.length <= 3) && isClearStatus(windowStatus)) {
+                name = placeholderName(ctx.store, orderNo, windowStatus)
+            }
+            if (name.isBlank()) continue
             var brand = ""
             val bracket = Regex("^\\[([^\\]]{1,30})\\]\\s*(.+)$").find(name)
             if (bracket != null) {
@@ -518,9 +574,9 @@ object ImportParser {
                 purchaseDate = purchaseDate,
                 flightNo = flightRe.find(windowText)?.groupValues?.get(1) ?: ctx.flight,
                 location = findLocation(windowText).ifBlank { ctx.location },
-                status = detectStatus(windowText),
+                status = windowStatus,
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime },
-                voucherNo = findVoucherNo(windowText)
+                voucherNo = windowVoucher
             ))
             if (items.size >= 50) break
         }
@@ -676,6 +732,8 @@ object ImportParser {
         if (isUiTextName(t)) return true
         // "최종 결제금액", "합계 $120" 같은 금액 요약 줄은 상품명이 아니다 (v1.31)
         if (isTotalLine(t)) return true
+        // v1.32: "주문내역 총 1건" 같은 목록 머리글 줄은 상품명이 아니다
+        if (t.startsWith("주문내역") || t.startsWith("주문 내역") || Regex("총\\s*\\d+\\s*건").containsMatchIn(t)) return true
         if (junkKw.any { t.lowercase().contains(it) }) return true
         if (usdRe.containsMatchIn(t) || krwRe.containsMatchIn(t) || krwWonRe.containsMatchIn(t)) return true
         if (dateRe.containsMatchIn(t)) return true

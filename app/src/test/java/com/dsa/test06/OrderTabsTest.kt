@@ -672,14 +672,17 @@ ${'$'}140.00
 
     @Test
     fun dropDiagNamesStructuralReasonsWithoutLeakingProductName() {
-        val nameOnly = Purchase(name = "아주비싼특정상품명입니다", channel = "온라인", orderNo = "2609650000000001",
-            status = "주문완료")
+        // v1.32: 주문번호+명확한 상태가 있으면 유효 주문으로 보존되므로,
+        //        탈락 사유 검증은 상태가 없는 이름만 항목과 상태만 있는 UI 제목 항목으로 한다.
+        val nameOnly = Purchase(name = "아주비싼특정상품명입니다", channel = "온라인", orderNo = "2609650000000001")
+        val statusNoName = Purchase(name = "전자영수증 / 교환권 보기", channel = "온라인",
+            orderNo = "2609650000000003", status = "주문완료")
         val junk = Purchase(name = "마이픽", priceUsd = 1.0, channel = "온라인")
         val good = Purchase(name = "윤조에센스 90ml", priceUsd = 120.0, channel = "온라인", orderNo = "2609650000000002")
-        val items = listOf(nameOnly, junk, good)
+        val items = listOf(nameOnly, statusNoName, junk, good)
         assertEquals(1, OrderTabs.validCount(items))
         val diag = OrderTabs.dropDiag(items)
-        assertTrue(diag.contains("탈락2건"))
+        assertTrue(diag.contains("탈락3건"))
         assertTrue(diag.contains("noPrice"))
         assertTrue(diag.contains("noVoucher"))
         assertTrue(diag.contains("junk=mypick"))
@@ -717,5 +720,87 @@ ${'$'}140.00
         // 총건수가 없어도 탈락은 보고한다
         val dropOnly = OrderTabs.pageDiagTail(-1, 0, "", "", "", listOf(invalid))
         assertTrue(dropOnly, dropOnly.contains("탈락1건"))
+    }
+
+
+    // ---- v1.32: 롯데 dl×3[] 아코디언 펼침·진단 보강·요약 카드 최소 보존 ----
+
+    @Test
+    fun expandAccordionJsOnlyClicksOrderAccordionButtonsAndGuardsOffPageNavigation() {
+        val js = OrderTabs.expandAccordionJs()
+        listOf(".new_order_history .accordion_list > dl > dt > button", ".new_order_history .accordionBox > dt > button",
+            "badNav", "BADURL", "cscontents", "customer", "orderdetail", "location", "window\\.open",
+            "a[href]", "javascript:", "clicked<8", "before", "tried").forEach {
+            assertTrue("expandAccordionJs 에 '$it' 없음", js.contains(it))
+        }
+        listOf("textContent").forEach { assertTrue(OrderTabs.accordionLenJs().contains(it)) }
+    }
+
+    @Test
+    fun readPageJsReadsLotteAccordionCandidatesWithContextAndDiagnostics() {
+        val js = OrderTabs.readPageJs()
+        listOf(".new_order_history .accordion_list > dl, .new_order_history .accordionBox, .new_order_history .orderProdInfo > dl",
+            "ctxS", "ctxNo", "dataAttrCnt", "onclickOf", "btn:", "oc:", "data:", "dt:", "dd:", "skip",
+            "lroots").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+        // 아코디언 카드 분기는 신세계(li.frmSel) 다음, 섹션 보조 경로·일반 카드 스캔보다 먼저 와야 한다
+        assertTrue(js.indexOf("sCards.length>0") < js.indexOf("aCards.length>0"))
+        assertTrue(js.indexOf("aCards.length>0") < js.indexOf("lcCards.length>0"))
+        assertTrue(js.indexOf("lcCards.length>0") < js.indexOf("var all=document.querySelectorAll('li,article,tr,div,section')"))
+    }
+
+    @Test
+    fun summaryOnlyLotteCardWithOrderNoAndStatusIsKeptNotDropped() {
+        // 주문번호+명확한 상태가 있으면 가격·교환권이 없어도 최소 1건으로 보존한다
+        assertTrue(ImportParser.isValidOrder(
+            Purchase(name = "롯데면세점 주문 #2609650000000001 (인도완료)", channel = "온라인",
+                orderNo = "2609650000000001", status = "인도완료")
+        ))
+        // 주문번호가 없으면 기존과 같이 상품명만으로는 유효 주문이 아니다
+        assertFalse(ImportParser.isValidOrder(Purchase(name = "설화수", channel = "온라인", status = "인도완료")))
+        // 쓰레기 카드는 여전히 차단
+        assertTrue(ImportParser.isJunkItem(Purchase(name = "마이픽", priceUsd = 1.0,
+            orderNo = "2609650000000001", status = "주문완료")))
+        assertEquals(1, OrderTabs.validCount(listOf(Purchase(
+            name = "롯데면세점 주문 #2609650000000001 (인도완료)", channel = "온라인",
+            orderNo = "2609650000000001", status = "인도완료"))))
+        assertTrue(ImportParser.isPlaceholderName("롯데면세점 주문 #2609650000000001 (인도완료)"))
+        assertFalse(ImportParser.isPlaceholderName("설화수 윤조에센스 90ml"))
+    }
+
+    @Test
+    fun placeholderSummaryIsReplacedByRealDetailOfSameOrderNoOnMerge() {
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "롯데면세점 주문 #2609650000000001 (인도완료)", channel = "온라인",
+                orderNo = "2609650000000001", status = "인도완료")
+        ))
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "윤조에센스 90ml", brand = "설화수", priceUsd = 120.0, channel = "온라인",
+                orderNo = "2609650000000001", voucherNo = "26096500001234567", status = "인도완료")
+        ))
+        assertEquals(1, collected.size)
+        assertEquals("윤조에센스 90ml", collected[0].name)
+        assertEquals(120.0, collected[0].priceUsd, 0.001)
+        // 반대 순서(상세 먼저, 뒤늦은 요약)도 상세를 유지한다
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "롯데면세점 주문 #2609650000000001 (인도완료)", channel = "온라인",
+                orderNo = "2609650000000001", status = "인도완료")
+        ))
+        assertEquals(1, collected.size)
+        assertEquals("윤조에센스 90ml", collected[0].name)
+        assertEquals("26096500001234567", collected[0].voucherNo)
+    }
+
+    @Test
+    fun pageDiagTailReportsOverCountComparedToScreenTotal() {
+        // 신세계 오프라인 지점 출국장처럼 화면 총건수(12건)보다 파싱 건수(13건)가 많을 때 진단을 남긴다
+        val items = (1..13).map {
+            Purchase(name = "알로에99%촉촉수딩젤2", priceUsd = 2.0, voucherNo = "V$it")
+        }
+        val d = OrderTabs.pageDiagTail(12, 0, "li.frmSel×16", "", "", items)
+        assertTrue(d, d.contains("총12건보다1건많음(파싱13건"))
+        assertTrue(d, d.contains("DOM li.frmSel×16"))
     }
 }

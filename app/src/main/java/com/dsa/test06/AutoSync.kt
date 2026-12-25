@@ -590,34 +590,47 @@ object AutoSync {
                                                         nextPageFn()
                                                     }
                                                 } else {
-                                                    scrollStep(web, 0) {
-                                                        if (!finished && gen == pageGen) {
-                                                            readPage(web, store, currentTab) { items, pageDiag, blocked, zeroHint ->
-                                                                if (!finished && gen == pageGen) {
-                                                                    if (pageDiag.isNotBlank()) diag.add(pageDiag)
-                                                                    if (blocked) {
-                                                                        diag.add(id + " 안내페이지 차단 → 주문 카드로 읽지 않음")
-                                                                        if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
-                                                                        if (escapedRecoveredGen != gen) recoverToSpec(gen) else nextPageFn()
-                                                                        return@readPage
-                                                                    }
-                                                                    if (currentTab.isNotBlank()) tabCounts[currentTab] = OrderTabs.validCount(items)
-                                                                    OrderTabs.mergeCollected(collectedItems, items)
-                                                                    pagesVisited++
-                                                                    if (items.isEmpty() && zeroHint) pagesZero++
-                                                                    // 화면이 '총 0건'을 명시하면 실제 0건이므로 재시도·재로드 없이 다음 페이지로
-                                                                    if (items.isEmpty() && tabRetry < 1 && !zeroHint) {
-                                                                        tabRetry++
-                                                                        diag.add(currentTab + " 0건이라 재시도")
-                                                                        handler.postDelayed({ if (!finished) onPageReady(gen) }, 1200)
-                                                                    } else {
-                                                                        if (items.isEmpty() && zeroHint) diag.add(currentTab + " 실제 0건(정상)")
-                                                                        nextPageFn()
+                                                    val readNow: () -> Unit = {
+                                                        scrollStep(web, 0) {
+                                                            if (!finished && gen == pageGen) {
+                                                                readPage(web, store, currentTab) { items, pageDiag, blocked, zeroHint ->
+                                                                    if (!finished && gen == pageGen) {
+                                                                        if (pageDiag.isNotBlank()) diag.add(pageDiag)
+                                                                        if (blocked) {
+                                                                            diag.add(id + " 안내페이지 차단 → 주문 카드로 읽지 않음")
+                                                                            if (currentTab.isNotBlank()) tabCounts[currentTab] = 0
+                                                                            if (escapedRecoveredGen != gen) recoverToSpec(gen) else nextPageFn()
+                                                                            return@readPage
+                                                                        }
+                                                                        if (currentTab.isNotBlank()) tabCounts[currentTab] = OrderTabs.validCount(items)
+                                                                        OrderTabs.mergeCollected(collectedItems, items)
+                                                                        pagesVisited++
+                                                                        if (items.isEmpty() && zeroHint) pagesZero++
+                                                                        // 화면이 '총 0건'을 명시하면 실제 0건이므로 재시도·재로드 없이 다음 페이지로
+                                                                        if (items.isEmpty() && tabRetry < 1 && !zeroHint) {
+                                                                            tabRetry++
+                                                                            diag.add(currentTab + " 0건이라 재시도")
+                                                                            handler.postDelayed({ if (!finished) onPageReady(gen) }, 1200)
+                                                                        } else {
+                                                                            if (items.isEmpty() && zeroHint) diag.add(currentTab + " 실제 0건(정상)")
+                                                                            nextPageFn()
+                                                                        }
                                                                     }
                                                                 }
                                                             }
                                                         }
                                                     }
+                                                    // v1.32: 롯데는 읽기 전에 접힌 아코디언을 안전하게 펼쳐 지연 상세(dd)를 먼저 채운다
+                                                    if (store == "롯데면세점") {
+                                                        AccordionExpander.expand(web, handler,
+                                                            cancelled = { finished || gen != pageGen }
+                                                        ) { note ->
+                                                            if (!finished && gen == pageGen) {
+                                                                diag.add(id + " " + note)
+                                                                readNow()
+                                                            }
+                                                        }
+                                                    } else readNow()
                                                 }
                                             }
                                         }
