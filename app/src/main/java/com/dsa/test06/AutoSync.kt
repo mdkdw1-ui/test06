@@ -32,7 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object AutoSync {
     val stores = listOf(
-        "롯데면세점" to "https://kor.lottedfs.com",
+        // 롯데는 PC 시작 주소(kor.lottedfs.com)가 모바일 WebView에서 리다이렉트 루프를 타므로
+        // 리다이렉트 없는 모바일 직접 주소를 쓴다 (OrderTabs.LOTTE_HOME_URL · 1홉 200).
+        "롯데면세점" to OrderTabs.LOTTE_HOME_URL,
         "신라면세점" to "https://www.shilladfs.com",
         "신세계면세점" to "https://www.ssgdfs.com",
         "현대면세점" to "https://www.hddfs.com"
@@ -58,10 +60,17 @@ object AutoSync {
             .apply()
     }
 
-    private fun getStartUrl(context: Context, personId: String, store: String, fallback: String): String =
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+    private fun getStartUrl(context: Context, personId: String, store: String, fallback: String): String {
+        val saved = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .getString("order_url|$personId|$store", null)
-            ?.takeIf { it.startsWith("http") } ?: fallback
+            ?.takeIf { it.startsWith("http") }
+        if (store == "롯데면세점") {
+            // 예전 PC 주소·/kr 게이트웨이(리다이렉트 루프)가 저장돼 있을 수 있어 모바일 주문내역 주소만 쓴다.
+            val safe = OrderTabs.safeLotteUrl(saved)
+            return if (safe != null && OrderTabs.isLotteOrderUrl(safe)) safe else fallback
+        }
+        return saved ?: fallback
+    }
 
     fun scheduleDaily(context: Context) {
         try {
@@ -264,6 +273,7 @@ object AutoSync {
         lateinit var web: WebView
 
         var timeoutRunnable: Runnable? = null
+        var lotteLoopRecovered = false
 
         fun finish(result: String, a: Int = 0, u: Int = 0, note: String = "") {
             if (finished) return
@@ -592,6 +602,11 @@ object AutoSync {
                     navCount++; lastNav = "https://www.ssgdfs.com/kr/mypage/initMyOrderList"
                     web.loadUrl(lastNav); return@evaluateJavascript
                 }
+                // 롯데도 로그인 화면을 벗어나면 모바일 온라인 주문내역 주소로 바로 이동한다 (PC 주소·/kr 게이트웨이는 루프)
+                if (store == "롯데면세점" && !OrderTabs.isLotteOrderUrl(cur) && !lower.contains("login")) {
+                    navCount++; lastNav = OrderTabs.lottePages[0].url
+                    web.loadUrl(lastNav); return@evaluateJavascript
+                }
                 val target = findLink(links, orderLinkTexts) ?: findLink(links, myLinkTexts) ?: return@evaluateJavascript
                 val (linkText, href) = target
                 if (href.isNotBlank() && !href.startsWith("javascript") && href != cur && href != lastNav) {
@@ -617,6 +632,19 @@ object AutoSync {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webChromeClient = WebChromeClient()
         web.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                if (request?.isForMainFrame != true || finished) return
+                val failed = request.url?.toString() ?: ""
+                diag.add("페이지 오류 " + (error?.errorCode ?: 0) + " " + failed.take(70))
+                // 롯데 PC↔모바일 리다이렉트 핑퐁(ERR_TOO_MANY_REDIRECTS)이면 모바일 직접 주소로 한 번 우회한다
+                if (store == "롯데면세점" && error?.errorCode == WebViewClient.ERROR_REDIRECT_LOOP && !lotteLoopRecovered) {
+                    lotteLoopRecovered = true
+                    val safe = OrderTabs.safeLotteUrl(failed)
+                    val target = if (safe != null && OrderTabs.isLotteOrderUrl(safe)) safe else OrderTabs.LOTTE_HOME_URL
+                    diag.add("리다이렉트 루프 → " + target.take(70) + " 로 우회")
+                    view?.loadUrl(target)
+                }
+            }
             override fun onPageFinished(view: WebView?, u: String?) {
                 if (!u.isNullOrBlank()) lastSeenUrl = u
                 CookieManager.getInstance().flush()

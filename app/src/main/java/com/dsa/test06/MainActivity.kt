@@ -72,11 +72,13 @@ class MainActivity : AppCompatActivity() {
     // 신라·현대는 로그인 뒤 주문내역 화면으로 돌아오도록 nextUrl/redirectUrl을 붙인다 (2026-12-25 HTTP 확인).
     //   신라: m.shilladfs.com 로그인 + nextUrl=/estore/kr/ko/myshilla/order
     //   현대: addLgin.do(모바일 로그인 페이지) + redirectUrl=https://m.hddfs.com/shop/mm/myOrder/listOrder.do
-    // 롯데는 홈에서 로그인 후 주문내역(onlineOrder·offlineOrder)을 직접 순회한다.
+    // 롯데: m.kor.lps.lottedfs.com 모바일 로그인 + returnurl=모바일 온라인 주문내역 (2026-12-25 HTTP 확인).
+    //   PC 시작 주소 kor.lottedfs.com 은 모바일 WebView에서 kor.lottedfs.com/kr ↔ m.kor.lottedfs.com/kr
+    //   리다이렉트 핑퐁(net::ERR_TOO_MANY_REDIRECTS)을 타므로 쓰지 않는다.
     private val storeShortcuts = listOf(
         Triple("현대면세점", "현대면세점", "https://www.hddfs.com/shop/mm/mbshAuca/addLgin.do?redirectUrl=https%3A%2F%2Fm.hddfs.com%2Fshop%2Fmm%2FmyOrder%2FlistOrder.do"),
         Triple("신세계면세점", "신세계면세점", "https://www.ssgdfs.com"),
-        Triple("롯데면세점", "롯데면세점", "https://kor.lottedfs.com"),
+        Triple("롯데면세점", "롯데면세점", OrderTabs.LOTTE_LOGIN_URL),
         Triple("신라아이파크면세점", "신라아이파크", "https://www.shillaipark.com/estore/kr/ko"),
         Triple("신라면세점", "신라면세점", "https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2Festore%2Fkr%2Fko%2Fmyshilla%2Forder")
     )

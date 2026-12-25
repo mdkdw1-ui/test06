@@ -56,6 +56,7 @@ class StoreLoginActivity : AppCompatActivity() {
     private var pageSpec: OrderTabs.PageSpec? = null
     private var pageGen = 0
     private var awaitingPage = false
+    private var lotteLoopRecovered = false
 
     private fun tabCountText(): String =
         if (!tabsFound) "" else tabCounts.entries.joinToString(" · ") { it.key + " " + it.value + "건" }
@@ -72,7 +73,7 @@ class StoreLoginActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         storeName = intent.getStringExtra("store") ?: ""
-        storeUrl = intent.getStringExtra("url") ?: "https://kor.lottedfs.com"
+        storeUrl = intent.getStringExtra("url") ?: OrderTabs.LOTTE_HOME_URL
         personName = intent.getStringExtra("person") ?: Profiles.selected(this)
         personId = intent.getStringExtra("personId")
             ?: Profiles.profileForName(this, personName).id
@@ -100,6 +101,21 @@ class StoreLoginActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                super.onReceivedError(view, request, error)
+                // 롯데 PC↔모바일 리다이렉트 핑퐁(ERR_TOO_MANY_REDIRECTS)이면 모바일 직접 주소로 한 번 우회한다
+                if (request?.isForMainFrame == true && storeName == "롯데면세점" &&
+                    error?.errorCode == WebViewClient.ERROR_REDIRECT_LOOP && !lotteLoopRecovered) {
+                    lotteLoopRecovered = true
+                    val failed = request.url?.toString() ?: ""
+                    val safe = OrderTabs.safeLotteUrl(failed)
+                    val target = if (safe != null && OrderTabs.isLotteOrderUrl(safe)) safe else OrderTabs.LOTTE_LOGIN_URL
+                    if (failed != target) {
+                        setGuide("리다이렉트가 반복되어 롯데면세점 모바일 주소로 다시 연결합니다...")
+                        view?.loadUrl(target)
+                    }
+                }
+            }
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
                 PersonSessions.capture(this@StoreLoginActivity, personId, storeName, url)
@@ -123,8 +139,15 @@ class StoreLoginActivity : AppCompatActivity() {
         setContentView(root)
         // 다른 사람 세션이 섞이지 않게 비우고 이 사람 세션만 복원한 뒤 연다
         PersonSessions.restore(this, personId, storeName) {
-            webView.loadUrl(storeUrl)
+            webView.loadUrl(startUrlFor(storeName, storeUrl))
         }
+    }
+
+    /** 롯데는 PC 주소·/kr 게이트웨이(리다이렉트 루프)를 피해 모바일 직접 주소(로그인/주문내역)로만 시작한다. */
+    private fun startUrlFor(store: String, url: String): String {
+        if (store != "롯데면세점") return url
+        val safe = OrderTabs.safeLotteUrl(url)
+        return if (safe != null && OrderTabs.isLotteOrderUrl(safe)) safe else OrderTabs.LOTTE_LOGIN_URL
     }
 
     override fun onPause() {
@@ -226,6 +249,13 @@ class StoreLoginActivity : AppCompatActivity() {
         // 로그인 완료: 주문내역 링크로 자동 이동 (없으면 마이페이지 링크)
         if (storeName == "신세계면세점" && !OrderTabs.isShinsegaeOrderUrl(url) && lastAutoNavUrl != "https://www.ssgdfs.com/kr/mypage/initMyOrderList") {
             autoNavCount++; lastAutoNavUrl = "https://www.ssgdfs.com/kr/mypage/initMyOrderList"; webView.loadUrl(lastAutoNavUrl); return
+        }
+        // 롯데는 로그인 뒤 모바일 인터넷면세점 주문내역 주소로 바로 이동한다 (PC 주소·/kr 게이트웨이는 리다이렉트 루프)
+        if (storeName == "롯데면세점" && !OrderTabs.isLotteOrderUrl(url) && autoNavCount < 2) {
+            autoNavCount++; lastAutoNavUrl = OrderTabs.lottePages[0].url
+            setGuide("로그인 완료. 주문내역 화면으로 자동 이동합니다...")
+            webView.loadUrl(lastAutoNavUrl)
+            return
         }
         if (autoNavCount >= 4) {
             setGuide("로그인은 됐지만 주문내역 화면을 자동으로 찾지 못했습니다. " +

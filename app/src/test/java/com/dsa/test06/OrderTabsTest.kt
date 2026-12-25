@@ -36,16 +36,65 @@ class OrderTabsTest {
 
     @Test
     fun lotteOnlineAndOfflineOrderUrlsAreVerifiedAndTraversed() {
+        // 모바일 WebView UA에서는 m.kor.lps.lottedfs.com 의 …/mypage/order/* 경로만 열린다
+        // (PC 경로 kor.lps.lottedfs.com/kr/mypage/onlineOrder → 모바일에서 400 오류 페이지).
         assertEquals(
             listOf(
-                "https://kor.lps.lottedfs.com/kr/mypage/onlineOrder",
-                "https://kor.lps.lottedfs.com/kr/mypage/offlineOrder"
+                "https://m.kor.lps.lottedfs.com/kr/mypage/order/onlineOrder",
+                "https://m.kor.lps.lottedfs.com/kr/mypage/order/offlineOrder"
             ),
             OrderTabs.lotteUrls
         )
         assertEquals(listOf("온라인", "오프라인"), OrderTabs.lottePages.map { it.channel })
         assertEquals("온라인", OrderTabs.channelOf("인터넷면세점 주문"))
         assertEquals("오프라인", OrderTabs.channelOf("롯데면세점(지점) 주문"))
+    }
+
+    // ---- v1.27: 롯데 PC↔모바일 리다이렉트 핑퐁(ERR_TOO_MANY_REDIRECTS) 회피 · 모바일 직접 주소 ----
+
+    @Test
+    fun lotteStartsWithDirectMobileUrlsThatDoNotRedirectLoop() {
+        // PC 시작 주소 kor.lottedfs.com 은 모바일 WebView(gzip-only Accept-Encoding, 쿠키 0)에서
+        // kor.lottedfs.com/kr ↔ m.kor.lottedfs.com/kr 무한 302 핑퐁을 탼다 (2026-12-25 재현).
+        assertEquals("https://m.kor.lottedfs.com/kr/shopmain/home", OrderTabs.LOTTE_HOME_URL)
+        assertTrue(OrderTabs.LOTTE_LOGIN_URL.startsWith("https://m.kor.lps.lottedfs.com/kr/member/login?returnurl="))
+        // returnurl 이 URL 인코딩된 모바일 온라인 주문내역 주소여야 로그인 후 바로 주문내역으로 온다
+        val enc = OrderTabs.LOTTE_LOGIN_URL.substringAfter("returnurl=")
+        assertEquals(OrderTabs.lottePages[0].url, java.net.URLDecoder.decode(enc, "UTF-8"))
+        // 로그인 URL 은 로그인 화면으로 인식되고, 주문내역 URL 은 로그인 화면이 아니다
+        assertTrue(OrderTabs.isLoginUrl(OrderTabs.LOTTE_LOGIN_URL))
+        assertEquals(false, OrderTabs.isLoginUrl(OrderTabs.lottePages[0].url))
+        assertEquals(false, OrderTabs.isLoginUrl(OrderTabs.lottePages[1].url))
+        // 롯데 주문내역 URL 은 모두 모바일 lps 호스트의 모바일 경로를 쓴다
+        OrderTabs.lotteUrls.forEach {
+            assertTrue(it, it.startsWith("https://m.kor.lps.lottedfs.com/kr/mypage/order/"))
+            assertTrue(it, OrderTabs.isLotteOrderUrl(it))
+            assertTrue(it, OrderTabs.isLotteOrderUrl(it + "?foo=1#bar"))
+        }
+        assertEquals(false, OrderTabs.isLotteOrderUrl("https://m.kor.lottedfs.com/kr/shopmain/home"))
+        assertEquals(false, OrderTabs.isLotteOrderUrl(""))
+    }
+
+    @Test
+    fun safeLotteUrlRewritesLegacyAndGatewayUrlsToMobileDirectUrls() {
+        // 예전 PC 주소·/kr 게이트웨이·루트는 모바일 직접 주소로 바꾼다
+        assertEquals(OrderTabs.LOTTE_HOME_URL, OrderTabs.safeLotteUrl("https://kor.lottedfs.com"))
+        assertEquals(OrderTabs.LOTTE_HOME_URL, OrderTabs.safeLotteUrl("https://kor.lottedfs.com/kr"))
+        assertEquals(OrderTabs.LOTTE_HOME_URL, OrderTabs.safeLotteUrl("https://m.kor.lottedfs.com/kr"))
+        assertEquals(OrderTabs.LOTTE_HOME_URL, OrderTabs.safeLotteUrl("https://m.kor.lottedfs.com/kr/shopmain"))
+        // 예전 PC 주문내역 주소 → 모바일 주문내역 주소
+        assertEquals(OrderTabs.lottePages[0].url, OrderTabs.safeLotteUrl("https://kor.lps.lottedfs.com/kr/mypage/onlineOrder"))
+        assertEquals(OrderTabs.lottePages[1].url, OrderTabs.safeLotteUrl("https://kor.lps.lottedfs.com/kr/mypage/offlineOrder"))
+        // 이미 모바일 주문내역 주소면 그대로
+        assertEquals(OrderTabs.lottePages[0].url, OrderTabs.safeLotteUrl("https://m.kor.lps.lottedfs.com/kr/mypage/order/onlineOrder?x=1"))
+        assertEquals(OrderTabs.lottePages[1].url, OrderTabs.safeLotteUrl("https://m.kor.lps.lottedfs.com/kr/mypage/order/offlineOrder"))
+        // 로그인 주소·로그인 쿼리가 붙은 주소 → 모바일 로그인 URL
+        assertEquals(OrderTabs.LOTTE_LOGIN_URL, OrderTabs.safeLotteUrl("https://m.kor.lps.lottedfs.com/kr/member/login"))
+        assertEquals(OrderTabs.LOTTE_LOGIN_URL, OrderTabs.safeLotteUrl(OrderTabs.LOTTE_LOGIN_URL))
+        // 롯데가 아닌 주소·빈 값은 null
+        assertEquals(null, OrderTabs.safeLotteUrl("https://www.ssgdfs.com/kr/mypage/initMyOrderList"))
+        assertEquals(null, OrderTabs.safeLotteUrl(""))
+        assertEquals(null, OrderTabs.safeLotteUrl(null))
     }
 
     @Test
@@ -62,14 +111,14 @@ class OrderTabsTest {
     @Test
     fun defaultOrderUrlsAndLoginUrlDetectionCoverVerifiedStores() {
         assertEquals("https://www.ssgdfs.com/kr/mypage/initMyOrderList", OrderTabs.defaultOrderUrls["신세계면세점"])
-        assertEquals("https://kor.lps.lottedfs.com/kr/mypage/onlineOrder", OrderTabs.defaultOrderUrls["롯데면세점"])
+        assertEquals("https://m.kor.lps.lottedfs.com/kr/mypage/order/onlineOrder", OrderTabs.defaultOrderUrls["롯데면세점"])
         assertEquals(OrderTabs.SHILLA_ORDER_URL, OrderTabs.defaultOrderUrls["신라면세점"])
         assertEquals(OrderTabs.HYUNDAI_ORDER_URL, OrderTabs.defaultOrderUrls["현대면세점"])
         // 로그인 화면 URL 감지: 신라·현대 리다이렉트 주소 포함
         assertTrue(OrderTabs.isLoginUrl("https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2F"))
         assertTrue(OrderTabs.isLoginUrl("https://www.hddfs.com/shop/mm/mbshAuca/addLgin.do?redirectUrl=x"))
         assertTrue(OrderTabs.isLoginUrl("https://www.hddfs.com/shop/mm/mbshAuca/addLginBase.do"))
-        assertEquals(false, OrderTabs.isLoginUrl("https://kor.lps.lottedfs.com/kr/mypage/onlineOrder"))
+        assertEquals(false, OrderTabs.isLoginUrl("https://m.kor.lps.lottedfs.com/kr/mypage/order/onlineOrder"))
         assertEquals(false, OrderTabs.isLoginUrl("https://www.ssgdfs.com/kr/mypage/initMyOrderList"))
     }
 

@@ -26,14 +26,30 @@ object OrderTabs {
     )
     val shinsegaeUrls: List<String> get() = shinsegaePages.map { it.url }
 
-    // 롯데면세점 주문내역은 "인터넷면세점"(온라인)과 "롯데면세점(지점)"(오프라인) 탭이
-    // 서로 다른 URL이다 (2026-12-25 HTTP 확인).
-    //   탭 클릭에 기대지 않고 이 2개 URL을 직접 순회해 읽는다.
+    // 롯데면세점 주문내역은 모바일 WebView에서 m.kor.lps.lottedfs.com 의 "…/mypage/order/*" 경로만 열린다
+    // (2026-12-25 HTTP 확인). PC 경로(kor.lps.lottedfs.com/kr/mypage/onlineOrder)는 모바일 UA에서
+    // m.kor.lps.lottedfs.com/kr/mypage/onlineOrder → 400 오류 페이지로 튕긴다.
+    //   인터넷면세점(온라인) / 롯데면세점(지점)(오프라인) 2개 URL을 직접 순회해 읽는다.
     val lottePages = listOf(
-        PageSpec("https://kor.lps.lottedfs.com/kr/mypage/onlineOrder", "인터넷면세점 주문", "온라인"),
-        PageSpec("https://kor.lps.lottedfs.com/kr/mypage/offlineOrder", "롯데면세점(지점) 주문", "오프라인")
+        PageSpec("https://m.kor.lps.lottedfs.com/kr/mypage/order/onlineOrder", "인터넷면세점 주문", "온라인"),
+        PageSpec("https://m.kor.lps.lottedfs.com/kr/mypage/order/offlineOrder", "롯데면세점(지점) 주문", "오프라인")
     )
     val lotteUrls: List<String> get() = lottePages.map { it.url }
+
+    // 롯데면세점 모바일 직접 주소 (리다이렉트 없이 200 — 2026-12-25 HTTP 확인).
+    //   홈:   https://m.kor.lottedfs.com/kr/shopmain/home  → 200 (1홉)
+    //   로그인: https://m.kor.lps.lottedfs.com/kr/member/login → 200 (1홉)
+    //   ⚠ PC 시작 주소 https://kor.lottedfs.com 은 모바일 UA에서 /kr → m.kor.lottedfs.com/kr 로 가는데,
+    //     Accept-Encoding 에 gzip만 있고 br이 없는 WebView(롯데 쿠키가 비어 있는 첫 로그인 상태)에서는
+    //     m.kor.lottedfs.com/kr 이 다시 kor.lottedfs.com/kr 로 302 를 보내 무한 핑퐁
+    //     (net::ERR_TOO_MANY_REDIRECTS)에 걸린다.
+    //     그래서 롯데는 이 직접 모바일 주소들만 시작 주소로 쓴다.
+    const val LOTTE_HOME_URL = "https://m.kor.lottedfs.com/kr/shopmain/home"
+    const val LOTTE_LOGIN_BASE = "https://m.kor.lps.lottedfs.com/kr/member/login"
+
+    /** 로그인 성공 뒤 바로 온라인 주문내역으로 오도록 returnurl 을 붙인 롯데 로그인 시작 주소. */
+    val LOTTE_LOGIN_URL: String = LOTTE_LOGIN_BASE + "?returnurl=" +
+        java.net.URLEncoder.encode(lottePages[0].url, "UTF-8")
 
     // 신라면세점 주문내역 (로그인 필요 — 비로그인 시 로그인 화면으로 리다이렉트)
     const val SHILLA_ORDER_URL = "https://m.shilladfs.com/estore/kr/ko/myshilla/order"
@@ -43,7 +59,7 @@ object OrderTabs {
     // 로그인 저장 뒤 오늘의 주문내역을 바로 읽기 시작할 주소 (2026-12-25 확인)
     val defaultOrderUrls = mapOf(
         "신세계면세점" to "https://www.ssgdfs.com/kr/mypage/initMyOrderList",
-        "롯데면세점" to "https://kor.lps.lottedfs.com/kr/mypage/onlineOrder",
+        "롯데면세점" to lottePages[0].url,
         "신라면세점" to SHILLA_ORDER_URL,
         "현대면세점" to HYUNDAI_ORDER_URL
     )
@@ -65,6 +81,27 @@ object OrderTabs {
     fun isShinsegaeOrderUrl(url: String): Boolean {
         if (url.isBlank()) return false
         return shinsegaePages.any { p -> url.contains(p.url.substringAfter("ssgdfs.com")) }
+    }
+
+    fun isLotteOrderUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        return lottePages.any { p -> url.contains(p.url.substringAfter("lottedfs.com")) }
+    }
+
+    /**
+     * 롯데면세점에 저장돼 있던 옛 주소(PC 주소·/kr 게이트웨이·루트)를 리다이렉트 루프 없는
+     * 모바일 직접 주소로 바꾼다. 롯데 주소가 아니면 null.
+     */
+    fun safeLotteUrl(url: String?): String? {
+        val u = (url ?: "").trim().lowercase()
+        if (u.isBlank()) return null
+        return when {
+            u.contains("/mypage/order/onlineorder") || u.contains("/mypage/onlineorder") -> lottePages[0].url
+            u.contains("/mypage/order/offlineorder") || u.contains("/mypage/offlineorder") -> lottePages[1].url
+            u.contains("login") || u.contains("signin") || u.contains("addlgin") -> LOTTE_LOGIN_URL
+            u.contains("lottedfs.com") -> LOTTE_HOME_URL
+            else -> null
+        }
     }
 
     fun channelOf(tabId: String): String =

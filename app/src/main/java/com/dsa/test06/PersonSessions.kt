@@ -26,7 +26,7 @@ object PersonSessions {
     private const val PREFIX = "enc1:"
 
     private val storeDomains = mapOf(
-        "롯데면세점" to listOf("kor.lottedfs.com", "kor.lps.lottedfs.com", "m.kor.lottedfs.com", "lottedfs.com"),
+        "롯데면세점" to listOf("kor.lottedfs.com", "kor.lps.lottedfs.com", "m.kor.lottedfs.com", "m.kor.lps.lottedfs.com", "lottedfs.com"),
         "신라면세점" to listOf("www.shilladfs.com", "m.shilladfs.com", "shilladfs.com"),
         "신세계면세점" to listOf("www.ssgdfs.com", "ssgdfs.com"),
         "현대면세점" to listOf("www.hddfs.com", "m.hddfs.com", "hddfs.com")
