@@ -61,11 +61,35 @@ class StoreLoginActivity : AppCompatActivity() {
     private var currentSpecUrl = ""
     private var escapedRecoveredGen = -1
     private var skipExpandGen = -1
+    // v1.29: '총 0건' 명시 페이지 집계(실제 0건 vs 인식 실패 구분) · 이탈 차단 중복 축약
+    private var pagesVisited = 0
+    private var pagesZero = 0
+    private val blockCounts = LinkedHashMap<String, Int>()
 
     private fun tabCountText(): String =
         if (!tabsFound) "" else tabCounts.entries.joinToString(" · ") { it.key + " " + it.value + "건" }
 
     private fun urlShort(u: String): String = u.substringAfter("://").take(64)
+
+    // v1.29: 이탈 차단은 같은 대상 URL을 1회만 자세히 찍고(프레임·현재 URL 포함) 나머지는 카운트로 축약
+    private fun noteBlocked(mainFrame: Boolean, currentUrl: String, target: String) {
+        val key = target.substringBefore('#').substringBefore('?').trimEnd('/')
+        val n = (blockCounts[key] ?: 0) + 1
+        blockCounts[key] = n
+        if (n == 1) {
+            diag.add((pageSpec?.id ?: "") + " 이탈 차단(mainFrame=" + mainFrame +
+                " · 현재 " + urlShort(currentUrl) + " → " + urlShort(target) + ")")
+        }
+    }
+
+    private fun flushBlocks() {
+        val extra = blockCounts.values.sum() - blockCounts.size
+        if (extra > 0) {
+            diag.add("이탈 차단 반복 +" + extra + "회(" +
+                blockCounts.entries.filter { it.value > 1 }
+                    .joinToString(", ") { urlShort(it.key) + "×" + it.value } + ")")
+        }
+    }
 
     /** 지금 읽어야 하는 주문내역(spec) 화면 URL인지 (쿼리·해시 변경은 같은 화면으로 본다) */
     private fun isExpectedOrderUrl(u: String): Boolean {
@@ -152,13 +176,19 @@ class StoreLoginActivity : AppCompatActivity() {
                 }
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
-                if (request?.isForMainFrame != true || isFinishing || !extracting) return false
+                if (isFinishing || !extracting || request == null) return false
                 val target = request.url?.toString() ?: return false
                 if (!OrderTabs.shouldBlockOrderNav(storeName, currentSpecUrl, target)) return false
-                // v1.28: 직접 순회 중 안내 페이지(csContents 등)로 나가는 이동을 막고 주문내역으로 복귀한다
-                val gen = pageGen
-                diag.add((pageSpec?.id ?: "") + " 이탈 차단(" + urlShort(target) + ")")
+                val mainFrame = request.isForMainFrame
+                val cur = view?.url ?: webView.url ?: ""
+                noteBlocked(mainFrame, cur, target)
+                // v1.29: 서브프레임/iframe 이동은 조용히 차단만 한다 (메인 WebView 를 다시 불러오지 않음)
+                if (!mainFrame) return true
                 try { view?.stopLoading() } catch (e: Exception) { }
+                // v1.29: 지금 보고 있는 화면이 이미 읽어야 할 주문내역이면 강제 재로드하지 않는다.
+                //        (복귀용 재로드가 잘 읽히던 onlineOrder 를 빈 화면(글자0)으로 날려버렸다)
+                if (isExpectedOrderUrl(cur)) return true
+                val gen = pageGen
                 if (escapedRecoveredGen != gen) recoverToSpec(gen)
                 return true
             }
@@ -391,6 +421,9 @@ class StoreLoginActivity : AppCompatActivity() {
         currentSpecUrl = ""
         escapedRecoveredGen = -1
         skipExpandGen = -1
+        pagesVisited = 0
+        pagesZero = 0
+        blockCounts.clear()
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
         val directPages = OrderTabs.pagesFor(storeName)
@@ -615,6 +648,7 @@ class StoreLoginActivity : AppCompatActivity() {
     }
 
     private fun finishCollect() {
+        flushBlocks()
         collecting = false
         extracting = false
         awaitingPage = false
@@ -623,6 +657,12 @@ class StoreLoginActivity : AppCompatActivity() {
             diag.joinToString("\n")
         AutoSync.saveDiag(this, "[" + storeName + "] " + diagText)
         if (collectedItems.isEmpty()) {
+            // v1.29: 방문한 모든 주문내역이 '총 0건'을 명시하면 인식 실패가 아니라 실제 0건(정상)
+            if (pagesVisited > 0 && pagesZero == pagesVisited) {
+                setGuide("실제 주문이 0건입니다(정상). " + tabCountText() +
+                    " · 주문이 생기면 다시 자동으로 확인합니다.")
+                return
+            }
             if (collectAuto && autoExtractRetries < 2) {
                 autoExtractRetries++
                 handler.postDelayed({ extract(auto = true) }, 2000)
@@ -659,16 +699,8 @@ class StoreLoginActivity : AppCompatActivity() {
             return
         }
         val f = fractions[step]
-        // '더보기'가 있으면 눌러 목록을 더 불러온다 (주문상세는 누르지 않는다)
-        val js = "(function(){try{" +
-            "var els=document.querySelectorAll('a,button');" +
-            "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').replace(/\\s+/g,' ').trim();" +
-            "var h=(els[i].getAttribute&&els[i].getAttribute('href')||'').trim().toLowerCase();" +
-            "if(h&&h!=='#'&&h.indexOf('javascript:')!==0)continue;" +
-            "if(t==='더보기'||t==='목록 더보기'){els[i].click();break;}}" +
-            "window.scrollTo(0,(document.body?document.body.scrollHeight:0)*" + f + ");" +
-            "}catch(e){} return true;})()"
-        webView.evaluateJavascript(js) {
+        // v1.29: '더보기' 클릭도 다른 페이지(고객센터 csContents 등)로 가는 링크·폼·onclick 은 누르지 않는다
+        webView.evaluateJavascript(OrderTabs.scrollStepJs(f)) {
             handler.postDelayed({ scrollStep(auto, step + 1) }, 450)
         }
     }
@@ -757,13 +789,18 @@ class StoreLoginActivity : AppCompatActivity() {
                 }
             }
             if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
+            val zeroHint = OrderTabs.isExplicitZeroOrders(fullText)
             diag.add((if (currentTab.isBlank()) "단일화면" else currentTab) +
                 " 카드" + json.optInt("cardCount") + "·파싱" + items.size +
                 "건·글자" + json.optInt("textLen") + "·" +
                 json.optString("url").substringAfter("://").take(60) +
+                (if (zeroHint && items.isEmpty()) "·총0건명시" else "") +
                 "·\"" + json.optString("sample").take(60) + "\"")
             OrderTabs.mergeCollected(collectedItems, items)
-            if (items.isEmpty() && currentTab.isNotBlank() && tabRetry < 1) {
+            pagesVisited++
+            if (items.isEmpty() && zeroHint) pagesZero++
+            // 화면이 '총 0건'을 명시하면 실제 0건이므로 재시도하지 않는다
+            if (items.isEmpty() && currentTab.isNotBlank() && tabRetry < 1 && !zeroHint) {
                 tabRetry++
                 diag.add(currentTab + " 0건이라 재시도")
                 val gen = pageGen
@@ -772,6 +809,7 @@ class StoreLoginActivity : AppCompatActivity() {
                 }, 1200)
                 return@evaluateJavascript
             }
+            if (items.isEmpty() && zeroHint) diag.add(currentTab + " 실제 0건(정상)")
             if (currentTab.isBlank()) {
                 // 탭 없는 화면 단일 수집이 끝났다
                 tabQueue.clear()

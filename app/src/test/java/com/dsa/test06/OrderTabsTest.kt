@@ -423,4 +423,31 @@ class OrderTabsTest {
         // 가드가 기존 카드 파싱보다 먼저 와야 한다
         assertTrue(js.indexOf("blocked:true") < js.indexOf("li.frmSel"))
     }
+
+    // ---- v1.29: '총 0건' 명시(실제 0건) vs 인식 실패 구분 · 서브프레임 차단 · 스크롤 안전 클릭 ----
+
+    @Test
+    fun explicitZeroOrdersTextIsRecognizedAndSeparatedFromFailure() {
+        // 실기기 롯데 지점 주문내역 본문(글자 60,218자) 앞부분
+        val real = "주문내역 이전 검색 장바구니 4 인터넷면세점 롯데면세점(지점) 6개월 / 전체 총 0건 오프라인 회원 구매실적"
+        assertTrue(OrderTabs.isExplicitZeroOrders(real))
+        assertTrue(OrderTabs.isExplicitZeroOrders("주문내역\n총\n0\n건"))
+        assertTrue(OrderTabs.isExplicitZeroOrders("조회된 주문내역이 없습니다."))
+        assertTrue(OrderTabs.isExplicitZeroOrders("주문 내역이 없어요"))
+        // 실제 주문이 있거나 빈 화면이면 '실제 0건'이 아니다
+        assertEquals(false, OrderTabs.isExplicitZeroOrders(""))
+        assertEquals(false, OrderTabs.isExplicitZeroOrders("전체 총 3건 주문번호 2026122400001111 윤조에센스 \$120"))
+        assertEquals(false, OrderTabs.isExplicitZeroOrders("주문 0건 또는 인식 실패"))
+    }
+
+    @Test
+    fun scrollStepJsRefusesOffPageLinksForMoreButton() {
+        val js = OrderTabs.scrollStepJs(0.35)
+        listOf("BADURL", "cscontents", "customer", "member", "chromeMore", "badMore", "visMore",
+            "action", "onclick", "location", "더보기", "0.35", "window.scrollTo").forEach {
+            assertTrue("scrollStepJs 에 '$it' 없음", js.contains(it))
+        }
+        // 다른 경로로 가는 a[href] 링크는 누르지 않고 건너뛴다
+        assertTrue(js.contains("h.indexOf('javascript:')!==0)return true"))
+    }
 }

@@ -142,6 +142,52 @@ object OrderTabs {
         return false
     }
 
+    /**
+     * 주문내역 화면이 "총 0건"처럼 주문이 실제로 없다는 것을 본문에 직접 명시하는지 (v1.29).
+     *  - 롯데 지점 주문내역 실기기 본문: "… 6개월 / 전체 총 0건 오프라인 회원 구매실적 …"
+     * 이 문구가 보이면 '인식 실패'가 아니라 '실제 0건(정상)'으로 구분한다.
+     */
+    fun isExplicitZeroOrders(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.replace(Regex("\\s+"), " ")
+        if (Regex("총\\s*0\\s*건").containsMatchIn(t)) return true
+        if (Regex("(?:주문|구매)(?:\\s*내역)?\\s*이?\\s*없(?:습니다|어요)").containsMatchIn(t)) return true
+        return false
+    }
+
+    /**
+     * '더보기'를 누르며 단계별로 스크롤한다 (v1.29).
+     * 헤더·푸터·내비·배너 안의 링크와 다른 경로/다른 호스트로 가는 링크·폼·onclick 은 누르지 않는다
+     * (롯데 모바일 주문내역의 '더보기' 비슷한 요소가 고객센터(csContents)로 나가는 것을 막는다).
+     */
+    fun scrollStepJs(fraction: Double): String = """(function(){try{
+function visMore(e){if(!e)return false;var s=getComputedStyle(e);if(s.display==='none'||s.visibility==='hidden')return false;var r=e.getBoundingClientRect();return r.width>=8&&r.height>=8;}
+function chromeMore(e){return !!(e&&e.closest&&e.closest('header,nav,footer,aside,[role=navigation],[class*="gnb"],[class*="footer"],[class*="header"],[class*="quick"],[class*="banner"],[class*="topmenu"],[class*="bottommenu"]'));}
+function badMore(e){
+  var BADURL=/\/customer\/|cscontents|wancm|\/member\/login|\/member\/logout|logout/i;
+  var a=e.closest?e.closest('a[href]'):null;
+  if(a){var h=(a.getAttribute('href')||'').trim().toLowerCase();
+    if(h&&h!=='#'&&h.indexOf('javascript:')!==0)return true;
+    if(h.indexOf('javascript:')===0&&BADURL.test(h))return true;}
+  var f=e.closest?e.closest('form'):null;
+  if(f){var act=(f.getAttribute('action')||'').trim();
+    if(act&&act.toLowerCase().indexOf('javascript:')!==0){var abs=act;try{abs=new URL(act,location.href).href;}catch(_){return true;}
+      try{var u=new URL(abs,location.href);var cp=(location.pathname||'').replace(/\/+$/,'')||'/';var tp=(u.pathname||'').replace(/\/+$/,'')||'/';
+        if(u.host!==location.host||tp!==cp)return true;}catch(_){return true;}
+    } else if(act&&BADURL.test(act))return true;}
+  var on='';for(var n=e,k=0;n&&k<3;n=n.parentElement,k++){on+=' '+((n.getAttribute&&n.getAttribute('onclick'))||'');}
+  if(BADURL.test(on)||/location\s*\.\s*(href|replace|assign)\s*=/i.test(on)||/window\.open\s*\(/i.test(on))return true;
+  return false;
+}
+var els=document.querySelectorAll('a,button');
+for(var i=0;i<els.length;i++){var e=els[i];
+  var t=(e.innerText||'').replace(/\s+/g,' ').trim();
+  var h=(e.getAttribute&&e.getAttribute('href')||'').trim().toLowerCase();
+  if(h&&h!=='#'&&h.indexOf('javascript:')!==0)continue;
+  if(t==='더보기'||t==='목록 더보기'){if(visMore(e)&&!chromeMore(e)&&!badMore(e)){try{e.click();}catch(_){}}break;}}
+window.scrollTo(0,(document.body?document.body.scrollHeight:0)*""" + fraction + """);
+}catch(e){} return true;})()"""
+
     fun hostOf(url: String): String =
         Regex("^https?://([^/?#]+)").find(url.trim())?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: ""
 
