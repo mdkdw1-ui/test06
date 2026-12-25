@@ -133,4 +133,105 @@ class PurchaseStatsTest {
         }
         assertEquals("BAG", ThumbCategory.iconKey(ThumbCategory.DEFAULT))
     }
+
+    // ---- v1.25: 사람별 미수령 개수 + 가장 가까운 출국 D-day ----
+
+    @Test
+    fun personPendingSummariesCountPendingItemsAndNearestDdayPerPerson() {
+        val items = listOf(
+            Purchase(name = "알로에", person = "박현주", status = "주문완료", pickupDate = "2027-02-15", flightNo = "MU268"),
+            Purchase(name = "립밤", person = "박현주", status = "상품준비", pickupDate = "2027-02-15", flightNo = "MU268"),
+            Purchase(name = "세럼", person = "박현주", status = "인도장도착", pickupDate = "2027-03-01", flightNo = "KE703"),
+            // 수령완료·취소는 세지 않는다
+            Purchase(name = "이미 받음", person = "박현주", status = "수령완료", pickupDate = "2027-01-01"),
+            Purchase(name = "취소", person = "박현주", status = "취소완료", pickupDate = "2027-01-02"),
+            // 김동원: 미래 출국 1건
+            Purchase(name = "향수", person = "김동원", status = "주문완료", pickupDate = "2026-12-30", flightNo = "OZ101")
+        )
+        val list = PurchaseStats.personPendingSummaries(listOf("박현주", "김동원", "빈사람"), items, today)
+        assertEquals(3, list.size)
+
+        val park = list[0]
+        assertEquals("박현주", park.name)
+        assertEquals(3, park.pendingCount)
+        assertEquals("2027-02-15", park.nearestDate)
+        assertEquals("MU268", park.nearestFlight)
+        assertEquals(52L, park.daysUntil)
+        assertEquals("D-52", park.ddayText())
+        assertEquals("future", park.ddayTone())
+        assertEquals(0, park.undatedCount)
+        assertEquals(0, park.pastCount)
+
+        val kim = list[1]
+        assertEquals("김동원", kim.name)
+        assertEquals(1, kim.pendingCount)
+        assertEquals("OZ101", kim.nearestFlight)
+        assertEquals(5L, kim.daysUntil)
+        assertEquals("D-5", kim.ddayText())
+
+        // 미수령이 없는 사람
+        val empty = list[2]
+        assertEquals("빈사람", empty.name)
+        assertEquals(0, empty.pendingCount)
+        assertNull(empty.daysUntil)
+        assertEquals("챙길 없음", empty.ddayText())
+        assertEquals("none", empty.ddayTone())
+    }
+
+    @Test
+    fun personPendingSummariesHandleTodayPastAndUndatedDepartures() {
+        val items = listOf(
+            // 오늘 출국 → D-DAY
+            Purchase(name = "오늘", person = "A", status = "주문완료", pickupDate = "2026-12-25"),
+            // 지난 출국만 있는 사람 → 출국 경과
+            Purchase(name = "지난", person = "B", status = "주문완료", pickupDate = "2026-12-18"),
+            // 출국일 미정만 있는 사람
+            Purchase(name = "미정", person = "C", status = "주문완료", pickupDate = ""),
+            // 미래 + 미정이 섞인 사람 → 미래 D-day 우선, 미정 건수도 함께
+            Purchase(name = "미래", person = "D", status = "주문완료", pickupDate = "2026-12-28", flightNo = "KE1"),
+            Purchase(name = "미정2", person = "D", status = "주문완료", pickupDate = "")
+        )
+        val list = PurchaseStats.personPendingSummaries(listOf("A", "B", "C", "D"), items, today)
+        val a = list.first { it.name == "A" }
+        assertEquals("D-DAY", a.ddayText())
+        assertEquals("soon", a.ddayTone())
+        assertEquals(0L, a.daysUntil)
+
+        val b = list.first { it.name == "B" }
+        assertNull(b.daysUntil)
+        assertEquals(1, b.pastCount)
+        assertEquals("출국 경과", b.ddayText())
+        assertEquals("past", b.ddayTone())
+
+        val c = list.first { it.name == "C" }
+        assertEquals(1, c.undatedCount)
+        assertEquals("출국일 미정", c.ddayText())
+        assertEquals("undated", c.ddayTone())
+
+        val d = list.first { it.name == "D" }
+        assertEquals(2, d.pendingCount)
+        assertEquals(3L, d.daysUntil)
+        assertEquals("D-3", d.ddayText())
+        assertEquals("soon", d.ddayTone())
+        assertEquals(1, d.undatedCount)
+    }
+
+    @Test
+    fun personPendingSummariesIncludePeopleMissingFromProfileList() {
+        val items = listOf(
+            Purchase(name = "x", person = "프로필없는사람", status = "주문완료", pickupDate = "2027-02-15")
+        )
+        val list = PurchaseStats.personPendingSummaries(listOf("박현주"), items, today)
+        assertEquals(listOf("박현주", "프로필없는사람"), list.map { it.name })
+        assertEquals(1, list[1].pendingCount)
+        assertEquals("D-52", list[1].ddayText())
+    }
+
+    @Test
+    fun ddayLabelFormatsTodayFutureAndPast() {
+        assertEquals("D-DAY", PurchaseStats.ddayLabel(0))
+        assertEquals("D-1", PurchaseStats.ddayLabel(1))
+        assertEquals("D-52", PurchaseStats.ddayLabel(52))
+        assertEquals("D+7", PurchaseStats.ddayLabel(-7))
+    }
 }

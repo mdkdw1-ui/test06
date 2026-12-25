@@ -39,7 +39,8 @@ object AutoSync {
     )
 
     private const val PREF = "auto_sync"
-    val defaultOrderUrls = mapOf("신세계면세점" to "https://www.ssgdfs.com/kr/mypage/initMyOrderList")
+    // 로그인 저장 뒤 오늘의 주문내역을 바로 읽기 시작할 주소 (2026-12-25 확인)
+    val defaultOrderUrls = OrderTabs.defaultOrderUrls
     private val running = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
 
@@ -418,8 +419,7 @@ object AutoSync {
                     tabRetry = 0
                     val gen = ++pageGen
                     val cur = web.url ?: ""
-                    val path = spec.url.substringAfter("ssgdfs.com")
-                    if (cur.contains(path)) {
+                    if (cur.startsWith(spec.url)) {
                         // 이미 이 주소의 화면이면 다시 불러오지 않고 바로 읽는다
                         handler.postDelayed({ if (gen == pageGen && !finished) onPageReady(gen) }, 700)
                     } else {
@@ -439,7 +439,7 @@ object AutoSync {
         onPageReady = { gen ->
             if (!finished && gen == pageGen) {
                 val cur = web.url ?: ""
-                if (cur.contains("login", true) || cur.contains("signin", true)) {
+                if (isLoginUrl(cur)) {
                     loginSeen++
                     finish("expired", note = "로그인 화면 감지")
                 } else {
@@ -496,11 +496,13 @@ object AutoSync {
             diag.clear()
             pageQueue.clear()
             pageSpec = null
-            if (store == "신세계면세점") {
-                // 탭 클릭에 기대지 않고 실측한 4개 URL을 순서대로 직접 읽는다
-                pageQueue.addAll(OrderTabs.shinsegaePages)
+            val directPages = OrderTabs.pagesFor(store)
+            if (directPages.isNotEmpty()) {
+                // 탭 클릭에 기대지 않고 확인한 주문내역 URL을 순서대로 직접 읽는다
+                // (신세계 4개 URL, 롯데 온라인·오프라인 지점 2개 URL)
+                pageQueue.addAll(directPages)
                 tabsFound = true
-                diag.add("신세계 4개 URL 직접 순회")
+                diag.add("$store " + directPages.size + "개 URL 직접 순회")
                 nextPageFn()
                 return
             }
@@ -562,8 +564,7 @@ object AutoSync {
                         links.add(o.optString("t") to o.optString("h"))
                     }
                 }
-                val loginPage = json.optBoolean("pw") || lower.contains("login") ||
-                    lower.contains("signin") || lower.contains("sign-in")
+                val loginPage = json.optBoolean("pw") || isLoginUrl(cur)
                 if (loginPage) {
                     loginSeen++
                     if (loginSeen >= 2) finish("expired", note = "로그인 화면 감지")
@@ -631,6 +632,9 @@ object AutoSync {
         }
         PersonSessions.restore(context, profile.id, store) { web.loadUrl(url) }
     }
+
+    /** 로그인 화면 URL인지 (login/signin/addLgin 계열 포함). */
+    fun isLoginUrl(url: String): Boolean = OrderTabs.isLoginUrl(url)
 
     private fun findLink(links: List<Pair<String, String>>, texts: List<String>): Pair<String, String>? {
         for (want in texts) {

@@ -186,9 +186,7 @@ class StoreLoginActivity : AppCompatActivity() {
             }
         }
 
-        val loginPage = hasPassword ||
-            lowerUrl.contains("login") || lowerUrl.contains("signin") ||
-            lowerUrl.contains("sign-in")
+        val loginPage = hasPassword || AutoSync.isLoginUrl(url)
         if (loginPage) {
             // 로그인 화면에서는 자동 이동하지 않는다. 로그인 후 다시 감지한다.
             autoNavCount = 0
@@ -310,12 +308,13 @@ class StoreLoginActivity : AppCompatActivity() {
         pageSpec = null
         PersonSessions.capture(this, personId, storeName, webView.url)
         if (!auto) Toast.makeText(this, "온라인·오프라인 주문내역 읽는 중...", Toast.LENGTH_SHORT).show()
-        if (storeName == "신세계면세점") {
-            // 탭 클릭에 기대지 않고 실측한 4개 URL을 순서대로 직접 읽는다
-            // (온라인몰 출국장/입국장, 오프라인 지점 출국장/입국장)
-            pageQueue.addAll(OrderTabs.shinsegaePages)
+        val directPages = OrderTabs.pagesFor(storeName)
+        if (directPages.isNotEmpty()) {
+            // 탭 클릭에 기대지 않고 확인한 주문내역 URL을 순서대로 직접 읽는다
+            // (신세계 4개 URL, 롯데 온라인·오프라인 지점 2개 URL)
+            pageQueue.addAll(directPages)
             tabsFound = true
-            diag.add("신세계 4개 URL 직접 순회")
+            diag.add("$storeName " + directPages.size + "개 URL 직접 순회")
             nextPage()
             return
         }
@@ -362,8 +361,7 @@ class StoreLoginActivity : AppCompatActivity() {
         tabRetry = 0
         val gen = ++pageGen
         val cur = webView.url ?: ""
-        val path = spec.url.substringAfter("ssgdfs.com")
-        if (cur.contains(path)) {
+        if (cur.startsWith(spec.url)) {
             // 이미 이 주소의 화면이면 다시 불러오지 않고 바로 읽는다
             handler.postDelayed({ if (gen == pageGen && !isFinishing) onPageReady(gen) }, 700)
         } else {
@@ -382,7 +380,7 @@ class StoreLoginActivity : AppCompatActivity() {
     private fun onPageReady(gen: Int) {
         if (isFinishing || gen != pageGen) return
         val cur = webView.url ?: ""
-        if (cur.contains("login", true) || cur.contains("signin", true)) {
+        if (AutoSync.isLoginUrl(cur)) {
             collecting = false; extracting = false; awaitingPage = false
             autoExtractedUrls.clear()
             setGuide("로그인이 만료되었습니다. 다시 로그인하면 주문내역을 자동으로 읽어옵니다.")

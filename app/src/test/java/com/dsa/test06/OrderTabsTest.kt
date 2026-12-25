@@ -35,6 +35,45 @@ class OrderTabsTest {
     }
 
     @Test
+    fun lotteOnlineAndOfflineOrderUrlsAreVerifiedAndTraversed() {
+        assertEquals(
+            listOf(
+                "https://kor.lps.lottedfs.com/kr/mypage/onlineOrder",
+                "https://kor.lps.lottedfs.com/kr/mypage/offlineOrder"
+            ),
+            OrderTabs.lotteUrls
+        )
+        assertEquals(listOf("온라인", "오프라인"), OrderTabs.lottePages.map { it.channel })
+        assertEquals("온라인", OrderTabs.channelOf("인터넷면세점 주문"))
+        assertEquals("오프라인", OrderTabs.channelOf("롯데면세점(지점) 주문"))
+    }
+
+    @Test
+    fun pagesForSelectsDirectTraversalStoresAndVerifiedOrderUrls() {
+        assertEquals(OrderTabs.shinsegaePages, OrderTabs.pagesFor("신세계면세점"))
+        assertEquals(OrderTabs.lottePages, OrderTabs.pagesFor("롯데면세점"))
+        // 신라·현대는 로그인 뒤 탭 탐지 방식으로 읽고, 확인된 주문내역 URL을 기본 주소로 쓴다
+        assertTrue(OrderTabs.pagesFor("신라면세점").isEmpty())
+        assertTrue(OrderTabs.pagesFor("현대면세점").isEmpty())
+        assertEquals("https://m.shilladfs.com/estore/kr/ko/myshilla/order", OrderTabs.SHILLA_ORDER_URL)
+        assertEquals("https://m.hddfs.com/shop/mm/myOrder/listOrder.do", OrderTabs.HYUNDAI_ORDER_URL)
+    }
+
+    @Test
+    fun defaultOrderUrlsAndLoginUrlDetectionCoverVerifiedStores() {
+        assertEquals("https://www.ssgdfs.com/kr/mypage/initMyOrderList", OrderTabs.defaultOrderUrls["신세계면세점"])
+        assertEquals("https://kor.lps.lottedfs.com/kr/mypage/onlineOrder", OrderTabs.defaultOrderUrls["롯데면세점"])
+        assertEquals(OrderTabs.SHILLA_ORDER_URL, OrderTabs.defaultOrderUrls["신라면세점"])
+        assertEquals(OrderTabs.HYUNDAI_ORDER_URL, OrderTabs.defaultOrderUrls["현대면세점"])
+        // 로그인 화면 URL 감지: 신라·현대 리다이렉트 주소 포함
+        assertTrue(OrderTabs.isLoginUrl("https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2F"))
+        assertTrue(OrderTabs.isLoginUrl("https://www.hddfs.com/shop/mm/mbshAuca/addLgin.do?redirectUrl=x"))
+        assertTrue(OrderTabs.isLoginUrl("https://www.hddfs.com/shop/mm/mbshAuca/addLginBase.do"))
+        assertEquals(false, OrderTabs.isLoginUrl("https://kor.lps.lottedfs.com/kr/mypage/onlineOrder"))
+        assertEquals(false, OrderTabs.isLoginUrl("https://www.ssgdfs.com/kr/mypage/initMyOrderList"))
+    }
+
+    @Test
     fun expandPeriodJsOpensTermButtonAndPicksSixMonths() {
         val js = OrderTabs.expandPeriodJs()
         listOf("#srchTermBtn", "button.btTerm", "termPicked", "input[type=radio]", "기간:6개월",

@@ -8,14 +8,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.ArrayAdapter
@@ -70,22 +68,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 5대 면세점 바로가기: (저장에 쓰는 면세점 이름, 버튼 표시, 로그인 주소)
+    // 면세점 로그인 시작 주소: (저장에 쓰는 면세점 이름, 표시, 로그인 주소)
+    // 신라·현대는 로그인 뒤 주문내역 화면으로 돌아오도록 nextUrl/redirectUrl을 붙인다 (2026-12-25 HTTP 확인).
+    //   신라: m.shilladfs.com 로그인 + nextUrl=/estore/kr/ko/myshilla/order
+    //   현대: addLgin.do(모바일 로그인 페이지) + redirectUrl=https://m.hddfs.com/shop/mm/myOrder/listOrder.do
+    // 롯데는 홈에서 로그인 후 주문내역(onlineOrder·offlineOrder)을 직접 순회한다.
     private val storeShortcuts = listOf(
-        Triple("현대면세점", "현대면세점", "https://www.hddfs.com"),
+        Triple("현대면세점", "현대면세점", "https://www.hddfs.com/shop/mm/mbshAuca/addLgin.do?redirectUrl=https%3A%2F%2Fm.hddfs.com%2Fshop%2Fmm%2FmyOrder%2FlistOrder.do"),
         Triple("신세계면세점", "신세계면세점", "https://www.ssgdfs.com"),
         Triple("롯데면세점", "롯데면세점", "https://kor.lottedfs.com"),
         Triple("신라아이파크면세점", "신라아이파크", "https://www.shillaipark.com/estore/kr/ko"),
-        Triple("신라면세점", "신라면세점", "https://www.shilladfs.com")
-    )
-
-    // 고객센터 전화: (표시 이름, 번호, 운영시간)
-    private val phoneLinks = listOf(
-        Triple("현대면세점", "1811-6688", "09:30~18:30"),
-        Triple("신세계면세점", "1661-8778", "09:00~18:00"),
-        Triple("롯데면세점", "1688-3000", "09:00~18:00"),
-        Triple("신라아이파크", "1688-8800", "09:00~19:30"),
-        Triple("신라면세점", "1688-1110", "09:00~18:00")
+        Triple("신라면세점", "신라면세점", "https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2Festore%2Fkr%2Fko%2Fmyshilla%2Forder")
     )
 
     private val exportLauncher = registerForActivityResult(
@@ -226,17 +219,6 @@ class MainActivity : AppCompatActivity() {
             }.setNegativeButton("취소", null).show()
     }
 
-    private fun openStoreLogin(store: String, url: String) {
-        if (selectedPerson == "전체") {
-            AlertDialog.Builder(this).setTitle("누구 계정으로 로그인할까요?")
-                .setItems(profiles.toTypedArray()) { _, i ->
-                    selectedPerson = profiles[i]; Profiles.setSelected(this, selectedPerson)
-                    buildPersonChips(); refresh()
-                    launchStoreLogin(store, url, selectedPerson)
-                }.setNegativeButton("취소", null).show()
-        } else launchStoreLogin(store, url, selectedPerson)
-    }
-
     private fun launchStoreLogin(store: String, url: String, person: String, personId: String? = null) {
         val pid = personId ?: Profiles.profileForName(this, person).id
         startActivity(Intent(this, StoreLoginActivity::class.java)
@@ -343,7 +325,6 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_scan -> { showScanChoice(); true }
                 R.id.action_login -> { showLoginChoice(); true }
                 R.id.action_people -> { showPeopleSettings(); true }
-                R.id.action_phones -> { showPhones(); true }
                 R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
                 R.id.action_sync -> { runManualSync(); true }
@@ -372,8 +353,6 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<TextView>(R.id.channelButton).setOnClickListener { showChannelMenu() }
         findViewById<TextView>(R.id.sortButton).setOnClickListener { showSortMenu() }
-
-        buildBottomCard()
 
         profiles = Profiles.load(this)
         selectedPerson = Profiles.selected(this)
@@ -583,45 +562,32 @@ class MainActivity : AppCompatActivity() {
             departureFilter = ""
         }
 
-        // ---- ① 히어로 요약 카드 ----
+        // ---- ① 히어로: 가장 가까운 출국 D-day + 사람별 챙길 면세품 개수 ----
+        val today = LocalDate.now()
         val pendingUsd = PurchaseStats.sumUsd(pending)
         val pendingKrw = PurchaseStats.sumKrw(pending, rate)
-        findViewById<TextView>(R.id.personLabel).text =
-            (if (selectedPerson == "전체") "전체" else selectedPerson) + " 미수령 예정 합계"
+        val whoLabel = if (selectedPerson == "전체") "전체" else selectedPerson
 
+        // 사람별 타일: 선택과 상관없이 모든 사람의 미수령 개수와 D-day를 보여준다
+        populatePersonTiles(today)
+
+        // 현재 보기(전체 또는 선택한 사람)의 가장 가까운 출국 D-day
+        findViewById<TextView>(R.id.heroLabel).text = whoLabel + " 챙길 면세품 " + pending.size + "건"
         val ddayBadge = findViewById<TextView>(R.id.ddayBadge)
-        val near = PurchaseStats.nearestDeparture(pending)
+        val ddayDate = findViewById<TextView>(R.id.ddayDateText)
+        val near = PurchaseStats.nearestDeparture(pending, today)
         if (near == null) {
             ddayBadge.visibility = View.GONE
+            ddayDate.text = when {
+                pending.isEmpty() -> "챙길 면세품 없음"
+                pending.any { PurchaseStats.daysUntil(it.pickupDate, today) == null } -> "출국일 미정"
+                else -> "출국일이 지난 미수령 " + pending.size + "건"
+            }
         } else {
             ddayBadge.visibility = View.VISIBLE
-            ddayBadge.text = if (near.second == 0L) "출국 D-DAY" else "출국 D-" + near.second
-        }
-
-        findViewById<TextView>(R.id.totalUsd).text = PurchaseStats.formatUsd(pendingUsd)
-        findViewById<TextView>(R.id.totalKrw).text =
-            PurchaseStats.formatKrw(pendingKrw) + " · " + pending.size + "건"
-
-        val pct = PurchaseStats.limitPercent(pendingUsd)
-        val limitProgress = findViewById<LinearProgressIndicator>(R.id.limitProgress)
-        limitProgress.max = 100
-        limitProgress.setProgressCompat(pct.coerceIn(0, 100), false)
-        val remain = PurchaseStats.remainingUsd(pendingUsd)
-        val over = pendingUsd > PurchaseStats.LIMIT_USD
-        val warn = pendingUsd >= PurchaseStats.LIMIT_USD * PurchaseStats.WARN_RATIO
-        limitProgress.setIndicatorColor(Color.parseColor(
-            when { over -> "#F87171"; warn -> "#FBBF24"; else -> "#E8C57A" }
-        ))
-        findViewById<TextView>(R.id.limitCaption).text =
-            PurchaseStats.formatUsd(pendingUsd) + " / $800 (" + pct + "%)"
-        findViewById<TextView>(R.id.limitHint).apply {
-            if (remain >= 0) {
-                text = PurchaseStats.formatUsd(remain) + " 여유"
-                setTextColor(Color.parseColor(if (warn) "#FBBF24" else "#4ADE80"))
-            } else {
-                text = "한도 " + PurchaseStats.formatUsd(-remain) + " 초과"
-                setTextColor(Color.parseColor("#F87171"))
-            }
+            ddayBadge.text = PurchaseStats.ddayLabel(near.second)
+            val flight = pending.firstOrNull { it.pickupDate.trim() == near.first }?.flightNo?.trim().orEmpty()
+            ddayDate.text = "가장 가까운 출국 " + near.first + if (flight.isNotBlank()) " · " + flight else ""
         }
 
         findViewById<TextView>(R.id.tilePendingCount).text = pending.size.toString()
@@ -630,6 +596,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.tilePending).isSelected = statusFilter == "pending"
         findViewById<View>(R.id.tileReceived).isSelected = statusFilter == "received"
         findViewById<View>(R.id.tileCanceled).isSelected = statusFilter == "canceled"
+
+        // ---- 목록 아래 금액 요약 (금액은 최상단에서 내린다) ----
+        findViewById<TextView>(R.id.personLabel).text = whoLabel + " 미수령 합계"
+        findViewById<TextView>(R.id.totalUsd).text = PurchaseStats.formatUsd(pendingUsd)
+        findViewById<TextView>(R.id.totalKrw).text =
+            PurchaseStats.formatKrw(pendingKrw) + " · " + pending.size + "건"
 
         val allUsd = mineAll.sumOf { it.priceUsd }
         val perPerson = profiles.joinToString(" · ") { n ->
@@ -650,9 +622,6 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<TextView>(R.id.rateText).text =
             "1 USD = " + NumberFormat.getNumberInstance(Locale.KOREA).format(rate.toLong()) + " KRW"
-
-        // ---- ② 출국일별 면세한도 카드 ----
-        populateDepartureCards(pending, rate)
 
         // ---- ③ 필터 칩 (건수 포함) ----
         val storeBase = mineAll.filter { statusMatch(it) }
@@ -709,64 +678,56 @@ class MainActivity : AppCompatActivity() {
         addChip(stg, "취소 등 " + nCanceled, statusFilter == "canceled") { setStatusFilter("canceled") }
     }
 
-    private fun populateDepartureCards(pending: List<Purchase>, rate: Double) {
-        val box = findViewById<LinearLayout>(R.id.dateCards)
-        val title = findViewById<TextView>(R.id.departureTitle)
+    /** 최상단 사람별 타일: 사람마다 미수령 개수(크게)와 가장 가까운 출국 D-day를 보여준다. 탭하면 그 사람으로 필터. */
+    private fun populatePersonTiles(today: LocalDate) {
+        val box = findViewById<LinearLayout>(R.id.personTiles)
         box.removeAllViews()
-        val groups = PurchaseStats.departureGroups(pending)
-        if (groups.isEmpty()) {
-            title.visibility = View.GONE
-            box.visibility = View.GONE
-            return
-        }
-        title.visibility = View.VISIBLE
-        box.visibility = View.VISIBLE
-        val today = LocalDate.now()
-        for (g in groups) {
-            val card = LayoutInflater.from(this).inflate(R.layout.item_departure_card, box, false)
-            val inner = card.findViewById<View>(R.id.depInner)
-            val days = PurchaseStats.daysUntil(g.date, today)
-            val key = PurchaseStats.limitKey(g.totalUsd, days)
-            val label = PurchaseStats.limitLabel(g.totalUsd, days)
-            val badgeColor = when (key) {
-                "past" -> "#A9B8D0"; "over" -> "#F87171"; "warn" -> "#FBBF24"; else -> "#6EE7B7"
-            }
-            val badgeBg = when (key) {
-                "past" -> R.drawable.bg_pill_past; "over" -> R.drawable.bg_pill_over
-                "warn" -> R.drawable.bg_pill_warn; else -> R.drawable.bg_pill_ok
-            }
-            val barColor = when (key) {
-                "past" -> "#7C8DA8"; "over" -> "#F87171"; "warn" -> "#FBBF24"; else -> "#E8C57A"
-            }
-            card.findViewById<TextView>(R.id.depTitle).text = buildString {
-                append(if (g.date.isBlank()) "출국일 미정" else PurchaseStats.shortDate(g.date))
-                if (g.flight.isNotBlank()) append(" · ").append(g.flight)
-            }
-            card.findViewById<TextView>(R.id.depBadge).apply {
-                text = label
-                setBackgroundResource(badgeBg)
-                setTextColor(Color.parseColor(badgeColor))
-            }
-            card.findViewById<TextView>(R.id.depAmount).text = PurchaseStats.formatUsd(g.totalUsd)
-            val prog = card.findViewById<LinearProgressIndicator>(R.id.depProgress)
-            val pct = PurchaseStats.limitPercent(g.totalUsd)
-            prog.max = 100
-            prog.progress = pct.coerceIn(0, 100)
-            prog.setIndicatorColor(Color.parseColor(barColor))
-            card.findViewById<TextView>(R.id.depKrw).text =
-                PurchaseStats.formatKrw(PurchaseStats.sumKrw(g.items, rate)) + " · " + g.count + "건"
-            val remain = PurchaseStats.remainingUsd(g.totalUsd)
-            card.findViewById<TextView>(R.id.depLimit).text =
-                pct.toString() + "% · " + if (remain >= 0) PurchaseStats.formatUsd(remain) + " 여유"
-                else "한도 " + PurchaseStats.formatUsd(-remain) + " 초과"
-            inner.isSelected = departureFilter == g.key
-            inner.setOnClickListener {
-                departureFilter = if (departureFilter == g.key) "" else {
-                    statusFilter = "pending"; g.key
+        val summaries = PurchaseStats.personPendingSummaries(profiles, purchases, today)
+        for (s in summaries) {
+            val v = LayoutInflater.from(this).inflate(R.layout.item_person_summary, box, false)
+            v.findViewById<TextView>(R.id.tilePersonName).text = s.name
+            val count = v.findViewById<TextView>(R.id.tilePersonCount)
+            count.text = s.pendingCount.toString() + "건"
+            count.setTextColor(Color.parseColor(if (s.pendingCount > 0) "#F6DC9E" else "#7C8DA8"))
+            val pill = v.findViewById<TextView>(R.id.tilePersonDday)
+            pill.text = s.ddayText()
+            when (s.ddayTone()) {
+                "soon" -> {
+                    pill.setBackgroundResource(R.drawable.bg_pill_dday)
+                    pill.setTextColor(Color.parseColor("#FCA5A5"))
                 }
+                "future" -> {
+                    pill.setBackgroundResource(R.drawable.bg_hero_dday)
+                    pill.setTextColor(Color.parseColor("#1B1407"))
+                }
+                "undated" -> {
+                    pill.setBackgroundResource(R.drawable.bg_pill_soon)
+                    pill.setTextColor(Color.parseColor("#FBBF24"))
+                }
+                else -> {
+                    pill.setBackgroundResource(R.drawable.bg_pill_neutral)
+                    pill.setTextColor(Color.parseColor(if (s.ddayTone() == "past") "#A9B8D0" else "#7C8DA8"))
+                }
+            }
+            val sub = v.findViewById<TextView>(R.id.tilePersonSub)
+            sub.text = when {
+                s.pendingCount <= 0 -> "챙길 면세품 없음"
+                s.daysUntil != null && s.nearestDate != null ->
+                    "출국 " + PurchaseStats.shortDate(s.nearestDate) +
+                        (s.nearestFlight?.let { " · " + it } ?: "")
+                s.pastCount > 0 && s.undatedCount > 0 -> "지난 출국 " + s.pastCount + " · 미정 " + s.undatedCount
+                s.pastCount > 0 -> "출국일이 지난 미수령 " + s.pastCount + "건"
+                else -> "출국일 미정 " + s.undatedCount + "건"
+            }
+            v.isSelected = selectedPerson == s.name
+            v.setOnClickListener {
+                selectedPerson = if (selectedPerson == s.name) "전체" else s.name
+                Profiles.setSelected(this, selectedPerson)
+                departureFilter = ""
+                buildPersonChips()
                 refresh()
             }
-            box.addView(card)
+            box.addView(v)
         }
     }
 
@@ -852,96 +813,6 @@ class MainActivity : AppCompatActivity() {
             true
         }
         popup.show()
-    }
-
-    private fun buildBottomCard() {
-        val storeBox = findViewById<LinearLayout>(R.id.storeLinks)
-        val cells = storeShortcuts.map { (storeName, label, url) -> storeCell(storeName, label, url) }
-        addGridRows(storeBox, cells)
-        val phoneBox = findViewById<LinearLayout>(R.id.phoneLinks)
-        val phones = phoneLinks.map { (name, number, hours) -> phoneCell(name, number, hours) }
-        addGridRows(phoneBox, phones)
-    }
-
-    private fun addGridRows(container: LinearLayout, cells: List<View>) {
-        container.removeAllViews()
-        val gap = dp(8)
-        var i = 0
-        while (i < cells.size) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = gap }
-            }
-            for (c in 0 until 2) {
-                if (c > 0) row.addView(View(this), LinearLayout.LayoutParams(gap, 1))
-                val idx = i + c
-                if (idx < cells.size) {
-                    val v = cells[idx]
-                    v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    row.addView(v)
-                } else {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                }
-            }
-            container.addView(row)
-            i += 2
-        }
-    }
-
-    private fun storeCell(storeName: String, label: String, url: String): View =
-        TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#F6DC9E"))
-            textSize = 13f
-            setTypeface(typeface, Typeface.BOLD)
-            setBackgroundResource(R.drawable.bg_grid_cell)
-            isClickable = true
-            isFocusable = true
-            minHeight = dp(52)
-            setPadding(dp(6), dp(12), dp(6), dp(12))
-            setOnClickListener { openStoreLogin(storeName, url) }
-        }
-
-    private fun phoneCell(label: String, number: String, hours: String): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundResource(R.drawable.bg_grid_cell)
-            isClickable = true
-            isFocusable = true
-            minimumHeight = dp(64)
-            setPadding(dp(6), dp(9), dp(6), dp(9))
-            setOnClickListener { dial(number) }
-        }
-        box.addView(TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#A9B8D0"))
-            textSize = 10.5f
-        })
-        box.addView(TextView(this).apply {
-            text = number
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#F6DC9E"))
-            textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
-        })
-        box.addView(TextView(this).apply {
-            text = hours
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#7C8DA8"))
-            textSize = 9.5f
-        })
-        return box
-    }
-
-    private fun dial(number: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number.replace("-", ""))))
-        } catch (e: Exception) { toast("전화 앱을 열 수 없습니다") }
     }
 
     /** 원형 체크 탭: 미수령 ↔ 수령완료 토글. 사용자가 직접 바꾼 상태라 서버 동기화로 덮지 않는다. */
@@ -1078,15 +949,6 @@ class MainActivity : AppCompatActivity() {
                 saveAndRefresh()
             }
             .setNegativeButton("취소", null)
-            .show()
-    }
-
-    private fun showPhones() {
-        val names = phoneLinks.map { it.first + "  " + it.second + " (" + it.third + ")" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("면세점 고객센터")
-            .setItems(names) { _, i -> dial(phoneLinks[i].second) }
-            .setNegativeButton("닫기", null)
             .show()
     }
 

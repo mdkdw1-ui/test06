@@ -26,6 +26,42 @@ object OrderTabs {
     )
     val shinsegaeUrls: List<String> get() = shinsegaePages.map { it.url }
 
+    // 롯데면세점 주문내역은 "인터넷면세점"(온라인)과 "롯데면세점(지점)"(오프라인) 탭이
+    // 서로 다른 URL이다 (2026-12-25 HTTP 확인).
+    //   탭 클릭에 기대지 않고 이 2개 URL을 직접 순회해 읽는다.
+    val lottePages = listOf(
+        PageSpec("https://kor.lps.lottedfs.com/kr/mypage/onlineOrder", "인터넷면세점 주문", "온라인"),
+        PageSpec("https://kor.lps.lottedfs.com/kr/mypage/offlineOrder", "롯데면세점(지점) 주문", "오프라인")
+    )
+    val lotteUrls: List<String> get() = lottePages.map { it.url }
+
+    // 신라면세점 주문내역 (로그인 필요 — 비로그인 시 로그인 화면으로 리다이렉트)
+    const val SHILLA_ORDER_URL = "https://m.shilladfs.com/estore/kr/ko/myshilla/order"
+    // 현대면세점 주문내역 (로그인 필요 — 비로그인 시 로그인 화면으로 리다이렉트)
+    const val HYUNDAI_ORDER_URL = "https://m.hddfs.com/shop/mm/myOrder/listOrder.do"
+
+    // 로그인 저장 뒤 오늘의 주문내역을 바로 읽기 시작할 주소 (2026-12-25 확인)
+    val defaultOrderUrls = mapOf(
+        "신세계면세점" to "https://www.ssgdfs.com/kr/mypage/initMyOrderList",
+        "롯데면세점" to "https://kor.lps.lottedfs.com/kr/mypage/onlineOrder",
+        "신라면세점" to SHILLA_ORDER_URL,
+        "현대면세점" to HYUNDAI_ORDER_URL
+    )
+
+    /** 로그인 화면 URL인지 (login/signin/addLgin 계열 포함 — 신라·현대 리다이렉트 주소 포함). */
+    fun isLoginUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("login") || lower.contains("signin") || lower.contains("sign-in") ||
+            lower.contains("addlgin")
+    }
+
+    /** 탭 클릭 대신 주문내역 URL을 직접 순회해야 하는 면세점의 페이지 목록. 없으면 빈 목록(탭 탐지 방식). */
+    fun pagesFor(store: String): List<PageSpec> = when (store) {
+        "신세계면세점" -> shinsegaePages
+        "롯데면세점" -> lottePages
+        else -> emptyList()
+    }
+
     fun isShinsegaeOrderUrl(url: String): Boolean {
         if (url.isBlank()) return false
         return shinsegaePages.any { p -> url.contains(p.url.substringAfter("ssgdfs.com")) }
@@ -33,7 +69,9 @@ object OrderTabs {
 
     fun channelOf(tabId: String): String =
         tabSpecs.firstOrNull { it.id == tabId }?.channel
-            ?: shinsegaePages.firstOrNull { it.id == tabId }?.channel ?: tabId
+            ?: shinsegaePages.firstOrNull { it.id == tabId }?.channel
+            ?: lottePages.firstOrNull { it.id == tabId }?.channel
+            ?: tabId
 
     private fun tabJsCore(): String = """
 function norm(t){return (t||'').replace(/\s+/g,' ').trim();}

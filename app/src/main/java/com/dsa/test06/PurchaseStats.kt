@@ -128,6 +128,84 @@ object PurchaseStats {
             if (d < 0L) null else p.pickupDate.trim() to d
         }.minByOrNull { it.second }
 
+    /** D-day 문구: 오늘 출국은 D-DAY, 미래는 D-N, 지난 날짜는 D+N. */
+    fun ddayLabel(days: Long): String = when {
+        days == 0L -> "D-DAY"
+        days > 0L -> "D-" + days
+        else -> "D+" + (-days)
+    }
+
+    /**
+     * 사람별로 아직 받지 않은(미수령) 면세품 개수와 가장 가까운 출국 D-day.
+     * - pendingCount: 미수령 건수(행 수)
+     * - daysUntil: 그 사람의 가장 가까운 미래(오늘 포함) 출국일까지 남은 일수. 없으면 null
+     * - unknownDateCount: 출국일이 비어 있거나 잘못된 미수령 건수
+     * - pastCount: 출국일이 이미 지난 미수령 건수
+     */
+    data class PersonPending(
+        val name: String,
+        val pendingCount: Int,
+        val nearestDate: String?,
+        val nearestFlight: String?,
+        val daysUntil: Long?,
+        val undatedCount: Int,
+        val pastCount: Int
+    ) {
+        /** 타일 D-day 문구 */
+        fun ddayText(): String = when {
+            pendingCount <= 0 -> "챙길 없음"
+            daysUntil != null -> ddayLabel(daysUntil)
+            pastCount > 0 -> "출국 경과"
+            else -> "출국일 미정"
+        }
+
+        /** 타일 색 구분: none(챙길 없음) / soon(D-3 이내) / future / past / undated */
+        fun ddayTone(): String = when {
+            pendingCount <= 0 -> "none"
+            daysUntil != null && daysUntil <= 3L -> "soon"
+            daysUntil != null -> "future"
+            pastCount > 0 -> "past"
+            else -> "undated"
+        }
+    }
+
+    /**
+     * 사람별 미수령 요약. profiles 순서대로 만들고, 프로필에 없지만 구매에 남아 있는 사람도 뒤에 붙인다.
+     * 다른 사람의 구매가 섞이지 않도록 person 필드로만 나눈다.
+     */
+    fun personPendingSummaries(
+        profiles: List<String>,
+        purchases: List<Purchase>,
+        today: LocalDate = LocalDate.now()
+    ): List<PersonPending> {
+        val pending = purchases.filter { bucketOf(it) == BUCKET_PENDING }
+        val names = LinkedHashSet<String>()
+        profiles.filter { it.isNotBlank() }.forEach { names.add(it) }
+        pending.forEach { p -> if (p.person.isNotBlank()) names.add(p.person) }
+        return names.map { name ->
+            val items = pending.filter { it.person == name }
+            val near = nearestDeparture(items, today)
+            val flight = if (near != null) {
+                items.firstOrNull { it.pickupDate.trim() == near.first }?.flightNo?.trim()?.takeIf { it.isNotBlank() }
+            } else null
+            var undated = 0
+            var past = 0
+            items.forEach { p ->
+                val d = daysUntil(p.pickupDate, today)
+                if (d == null) undated++ else if (d < 0L) past++
+            }
+            PersonPending(
+                name = name,
+                pendingCount = items.size,
+                nearestDate = near?.first,
+                nearestFlight = flight,
+                daysUntil = near?.second,
+                undatedCount = undated,
+                pastCount = past
+            )
+        }
+    }
+
     fun formatUsd(usd: Double): String = "$" + String.format(Locale.US, "%,.2f", usd)
     fun formatKrw(krw: Double): String = "₩" + String.format(Locale.KOREA, "%,d", krw.toLong())
 }
