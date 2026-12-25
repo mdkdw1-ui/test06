@@ -77,16 +77,16 @@ object AutoSync {
         return if (saved != null && OrderTabs.isOrderPageUrl(store, saved)) saved else fallback
     }
 
-    fun scheduleDaily(context: Context) {
+    /** v1.35: 면세점 로그인 연동 중단 — 예약된 자동 동기화 작업을 취소한다. */
+    fun disable(context: Context) {
         try {
-            val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.DAYS)
-                .setConstraints(
-                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-                )
-                .build()
-            WorkManager.getInstance(context.applicationContext)
-                .enqueueUniquePeriodicWork("daily_dutyfree_sync", ExistingPeriodicWorkPolicy.KEEP, req)
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork("daily_dutyfree_sync")
         } catch (e: Exception) { }
+    }
+
+    /** v1.35: 자동 동기화 스케줄 비활성화 (남아 있던 예약 작업도 취소). */
+    fun scheduleDaily(context: Context) {
+        disable(context)
     }
 
     fun lastSyncMs(context: Context): Long =
@@ -153,15 +153,18 @@ object AutoSync {
         return sb.toString()
     }
 
-    /** 앱 실행 시: 10분 넘었으면 자동 확인 (force=true면 즉시 실행) */
+    /** 앱 실행 시 자동 확인 — v1.35부터 면세점 로그인 동기화 완전 중단 (아무 것도 하지 않음) */
     fun syncOnLaunch(context: Context, force: Boolean = false, onDone: (() -> Unit)? = null) {
-        if (!force && System.currentTimeMillis() - lastSyncMs(context) < 10 * 60 * 1000L) {
-            onDone?.invoke(); return
-        }
-        syncAll(context, onDone)
+        onDone?.invoke()
     }
 
+    /** v1.35: 면세점 자동 동기화 완전 중단 (수기·영수증 전용) */
     fun syncAll(context: Context, onDone: (() -> Unit)? = null) {
+        onDone?.invoke()
+    }
+
+    @Suppress("unused")
+    private fun syncAllLegacy(context: Context, onDone: (() -> Unit)? = null) {
         val app = context.applicationContext
         if (!running.compareAndSet(false, true)) { onDone?.invoke(); return }
         val combos = mutableListOf<Triple<Profile, String, String>>()
@@ -999,10 +1002,6 @@ object AutoSync {
 }
 
 class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result {
-        val latch = CountDownLatch(1)
-        AutoSync.syncAll(applicationContext) { latch.countDown() }
-        latch.await(9, TimeUnit.MINUTES)
-        return Result.success()
-    }
+    /** v1.35: 면세점 자동 동기화 중단 — 예전 버전이 예약해 둔 작업이 남아 있어도 아무 것도 하지 않는다. */
+    override fun doWork(): Result = Result.success()
 }

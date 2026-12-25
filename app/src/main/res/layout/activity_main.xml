@@ -17,19 +17,14 @@
             android:layout_height="?attr/actionBarSize"
             android:background="@android:color/transparent"
             android:theme="@style/ThemeOverlay.App.Toolbar"
-            app:title="면세품 수령 관리"
+            app:title="@string/app_name"
             app:titleTextColor="@color/text_primary" />
 
-        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-            android:id="@+id/swipeRefresh"
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/scrollView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1">
-
-            <androidx.core.widget.NestedScrollView
-                android:id="@+id/scrollView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
+            android:layout_weight="1"
                 android:clipToPadding="false"
                 android:fillViewport="true"
                 android:paddingHorizontal="14dp"
@@ -271,7 +266,7 @@
                         android:lineSpacingExtra="4dp"
                         android:paddingTop="32dp"
                         android:paddingBottom="32dp"
-                        android:text="아직 등록된 면세품이 없습니다\n🔐 면세점 로그인 또는 + 로 추가해 보세요"
+                        android:text="아직 등록된 면세품이 없습니다\n✏️ + 로 직접 입력하거나 영수증을 넣어 보세요"
                         android:textAlignment="center"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp"
@@ -370,7 +365,7 @@
                             android:textSize="11sp" />
                     </LinearLayout>
 
-                    <!-- ⑤ 하단: 실시간 동기화 · 영수증 스캔 (면세점 바로가기·고객센터는 제거) -->
+                    <!-- ⑤ 하단: 면세품 추가 (직접 입력 · 영수증) -->
                     <LinearLayout
                         android:id="@+id/bottomCard"
                         android:layout_width="match_parent"
@@ -380,21 +375,13 @@
                         android:orientation="vertical"
                         android:padding="14dp">
 
-                        <LinearLayout
+                        <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="면세점 로그인 · 실시간 동기화"
-                                android:textColor="@color/gold"
-                                android:textSize="12.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
+                            android:text="면세품 추가"
+                            android:textColor="@color/gold"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -403,7 +390,7 @@
                             android:orientation="horizontal">
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/loginButton"
+                                android:id="@+id/quickManualButton"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
@@ -415,7 +402,7 @@
                                 android:paddingTop="14dp"
                                 android:paddingEnd="10dp"
                                 android:paddingBottom="14dp"
-                                android:text="↻ 면세점 실시간 동기화"
+                                android:text="✏️ 직접 입력 (수기)"
                                 android:textColor="#1B1407"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
@@ -427,7 +414,7 @@
                                 app:cornerRadius="16dp" />
 
                             <com.google.android.material.button.MaterialButton
-                                android:id="@+id/scanButton"
+                                android:id="@+id/quickReceiptButton"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
@@ -441,7 +428,7 @@
                                 android:paddingTop="14dp"
                                 android:paddingEnd="10dp"
                                 android:paddingBottom="14dp"
-                                android:text="🧾 영수증 스캔"
+                                android:text="🧾 영수증으로 넣기"
                                 android:textColor="@color/gold_bright"
                                 android:textSize="13sp"
                                 android:textStyle="bold"
@@ -452,35 +439,9 @@
                                 app:cornerRadius="16dp"
                                 app:strokeColor="#3A5480" />
                         </LinearLayout>
-
-                        <com.google.android.material.progressindicator.LinearProgressIndicator
-                            android:id="@+id/syncProgress"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:visibility="gone"
-                            app:indicatorColor="@color/gold"
-                            app:trackColor="@color/surface_light"
-                            app:trackCornerRadius="2dp"
-                            app:trackThickness="3dp" />
-
-                        <TextView
-                            android:id="@+id/syncStatus"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:clickable="true"
-                            android:ellipsize="end"
-                            android:focusable="true"
-                            android:lineSpacingExtra="2dp"
-                            android:maxLines="4"
-                            android:text=""
-                            android:textColor="@color/text_muted"
-                            android:textSize="10.5sp" />
                     </LinearLayout>
                 </LinearLayout>
-            </androidx.core.widget.NestedScrollView>
-        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+        </androidx.core.widget.NestedScrollView>
     </LinearLayout>
 
     <!-- ⑥ 하단 플로팅 알약 버튼 -->

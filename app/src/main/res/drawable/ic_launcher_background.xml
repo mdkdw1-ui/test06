@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- v1.35: 핑크 블링 블링 적응형 아이콘 배경 (원본 아이콘 가장자리 색과 같은 핑크 그라데이션) -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <gradient
-        android:angle="270"
-        android:startColor="#1450A0"
-        android:endColor="#0B1F3A"
+        android:angle="315"
+        android:startColor="#FA9BA6"
+        android:endColor="#D92778"
         android:type="linear" />
 </shape>

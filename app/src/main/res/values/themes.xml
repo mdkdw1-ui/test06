@@ -57,4 +57,15 @@
         <item name="chipStrokeColor">@color/chip_stroke</item>
         <item name="android:textSize">12sp</item>
     </style>
+
+    <!-- v1.35 초간편 입력 폼 구역 라벨 -->
+    <style name="QuickLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">12dp</item>
+        <item name="android:layout_marginBottom">4dp</item>
+        <item name="android:textColor">@color/gold</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
 </resources>

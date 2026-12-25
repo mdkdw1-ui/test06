@@ -207,6 +207,9 @@ object ImportParser {
             val idx = keep.indexOfFirst { orderIdentity(it) == keyId }
             if (idx < 0) { keep.add(p); continue }
             val e = keep[idx]
+            // v1.35: 수기 입력으로 직접 넣은 항목(manualStatus)은 같은 교환권/주문번호라도 합치지 않는다.
+            // (한 주문에 여러 상품을 수기 등록할 수 있어야 하므로)
+            if (e.manualStatus || p.manualStatus) { keep.add(p); continue }
             when {
                 e.name.isBlank() && p.name.isNotBlank() -> {
                     if (e.manualStatus) p.manualStatus = true

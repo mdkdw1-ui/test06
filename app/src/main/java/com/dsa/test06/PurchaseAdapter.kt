@@ -92,7 +92,7 @@ class PurchaseAdapter(
 
             // 상품명: 버튼/UI 문구는 절대 노출하지 않는다
             name.text = when {
-                banner || p.name.isBlank() -> "(상품명 동기화 필요)"
+                banner || p.name.isBlank() -> "(상품명 없음)"
                 p.brand.isNotBlank() && !p.name.contains(p.brand) -> p.brand + " " + p.name
                 else -> p.name
             }

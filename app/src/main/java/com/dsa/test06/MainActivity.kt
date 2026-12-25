@@ -1,26 +1,23 @@
 package com.dsa.test06
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.ArrayAdapter
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,11 +28,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
@@ -44,8 +39,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.Locale
-import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
@@ -60,28 +55,6 @@ class MainActivity : AppCompatActivity() {
     private var storeFilter = ""      // ""=전체, 현대/신세계/롯데/신라아이파크/신라
     private var channelFilter = ""    // ""=전체, 온라인/오프라인/출국장/입국장
     private var departureFilter = ""  // 출국일+편명 그룹 키
-    private val syncUiHandler = Handler(Looper.getMainLooper())
-    private val syncUiRunnable = object : Runnable {
-        override fun run() {
-            updateSyncUi()
-            if (AutoSync.isRunning()) syncUiHandler.postDelayed(this, 800)
-        }
-    }
-
-    // 면세점 로그인 시작 주소: (저장에 쓰는 면세점 이름, 표시, 로그인 주소)
-    // 신라·현대는 로그인 뒤 주문내역 화면으로 돌아오도록 nextUrl/redirectUrl을 붙인다 (2026-12-25 HTTP 확인).
-    //   신라: m.shilladfs.com 로그인 + nextUrl=/estore/kr/ko/myshilla/order
-    //   현대: addLgin.do(모바일 로그인 페이지) + redirectUrl=https://m.hddfs.com/shop/mm/myOrder/listOrder.do
-    // 롯데: m.kor.lps.lottedfs.com 모바일 로그인 + returnurl=모바일 온라인 주문내역 (2026-12-25 HTTP 확인).
-    //   PC 시작 주소 kor.lottedfs.com 은 모바일 WebView에서 kor.lottedfs.com/kr ↔ m.kor.lottedfs.com/kr
-    //   리다이렉트 핑퐁(net::ERR_TOO_MANY_REDIRECTS)을 타므로 쓰지 않는다.
-    private val storeShortcuts = listOf(
-        Triple("현대면세점", "현대면세점", "https://www.hddfs.com/shop/mm/mbshAuca/addLgin.do?redirectUrl=https%3A%2F%2Fm.hddfs.com%2Fshop%2Fmm%2FmyOrder%2FlistOrder.do"),
-        Triple("신세계면세점", "신세계면세점", "https://www.ssgdfs.com"),
-        Triple("롯데면세점", "롯데면세점", OrderTabs.LOTTE_LOGIN_URL),
-        Triple("신라아이파크면세점", "신라아이파크", "https://www.shillaipark.com/estore/kr/ko"),
-        Triple("신라면세점", "신라면세점", "https://m.shilladfs.com/estore/kr/ko/login?nextUrl=%2Festore%2Fkr%2Fko%2Fmyshilla%2Forder")
-    )
 
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -155,19 +128,25 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
+    // ===================== 영수증으로 넣기 (사진 OCR · 텍스트 붙여넣기) =====================
+
     private fun runOcr(bmp: Bitmap) {
         toast("영수증 읽는 중...")
         val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
         recognizer.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { result ->
-                val items = ImportParser.parse(result.text, channelHint = "오프라인")
-                if (items.isEmpty()) {
-                    AlertDialog.Builder(this).setTitle("영수증 스캔")
-                        .setMessage("구매 내역을 찾지 못했습니다. 금액($)이 보이게 다시 찍어 주세요.")
-                        .setPositiveButton("확인", null).show()
-                } else showImportSelect(items)
+                parseReceiptText(result.text)
             }
             .addOnFailureListener { toast("영수증 인식 실패") }
+    }
+
+    private fun parseReceiptText(text: String) {
+        val items = ImportParser.parse(text, channelHint = "오프라인")
+        if (items.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("영수증에서 찾지 못했습니다")
+                .setMessage("상품명과 금액이 보이게 다시 찍거나, 글자를 직접 붙여넣어 주세요.")
+                .setPositiveButton("확인", null).show()
+        } else showImportSelect(items)
     }
 
     private fun showImportSelect(items: List<Purchase>) {
@@ -179,54 +158,63 @@ class MainActivity : AppCompatActivity() {
         val checked = BooleanArray(items.size) { i ->
             purchases.none { e -> e.orderNo.isNotBlank() && e.orderNo == items[i].orderNo && e.name == items[i].name }
         }
-        AlertDialog.Builder(this).setTitle("추가할 구매 건 선택")
+        AlertDialog.Builder(this).setTitle("추가할 면세품 선택")
             .setMultiChoiceItems(labels, checked) { _, i, v -> checked[i] = v }
             .setPositiveButton("선택 추가") { _, _ ->
                 val add = items.filterIndexed { i, _ -> checked[i] }
                 add.forEach { it.person = currentPerson() }
-                purchases.addAll(add); saveAndRefresh()
+                purchases.addAll(add)
+                saveAndRefresh()
+                add.forEach { prefetchThumb(it) }
                 toast(add.size.toString() + "건 추가했습니다")
             }
             .setNegativeButton("취소", null).show()
     }
 
-    private fun showScanChoice() {
-        AlertDialog.Builder(this).setTitle("영수증 스캔")
-            .setItems(arrayOf("카메라로 찍기", "갤러리에서 선택")) { _, i ->
-                if (i == 0) cameraLauncher.launch(null) else galleryLauncher.launch("image/*")
+    private fun showReceiptMenu() {
+        AlertDialog.Builder(this).setTitle("🧾 영수증으로 넣기")
+            .setItems(arrayOf("📷 카메라로 찍기", "🖼 갤러리에서 선택", "📋 텍스트 붙여넣기")) { _, i ->
+                when (i) {
+                    0 -> cameraLauncher.launch(null)
+                    1 -> galleryLauncher.launch("image/*")
+                    else -> showReceiptPasteDialog()
+                }
             }.setNegativeButton("취소", null).show()
     }
 
-    private fun showLoginChoice() {
-        // 전체 보기 중이면 누구 계정으로 로그인할지 먼저 고른다 (사람별 세션 분리)
-        if (selectedPerson == "전체") {
-            AlertDialog.Builder(this).setTitle("누구 계정으로 로그인할까요?")
-                .setItems(profiles.toTypedArray()) { _, i ->
-                    selectedPerson = profiles[i]; Profiles.setSelected(this, selectedPerson)
-                    buildPersonChips(); refresh(); showStoreChoice()
-                }.setNegativeButton("취소", null).show()
-        } else showStoreChoice()
+    private fun showReceiptPasteDialog() {
+        val edit = EditText(this).apply {
+            hint = "영수증·주문내역 글자를 붙여넣으세요"
+            minLines = 6
+            maxLines = 12
+            gravity = android.view.Gravity.TOP
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        // 클립보드에 글자가 있으면 바로 붙여 넣어 둔다
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            if (clip.isNotBlank() && clip.length <= 20000) edit.setText(clip)
+        } catch (e: Exception) { }
+        AlertDialog.Builder(this).setTitle("📋 텍스트 붙여넣기").setView(edit)
+            .setPositiveButton("읽기") { _, _ ->
+                val text = edit.text.toString()
+                if (text.isBlank()) toast("붙여넣은 내용이 없습니다") else parseReceiptText(text)
+            }
+            .setNegativeButton("취소", null).show()
     }
 
-    private fun showStoreChoice() {
-        val person = currentPerson()
-        val profile = Profiles.profileForName(this, person)
-        val labels = storeShortcuts.map { (storeName, label, _) ->
-            label + if (PersonSessions.hasSession(this, profile.id, storeName)) "  (로그인 저장됨)" else ""
-        }.toTypedArray()
-        AlertDialog.Builder(this).setTitle(PurchaseStats.honorific(person) + " 면세점 로그인해서 가져오기")
-            .setItems(labels) { _, i ->
-                val (storeName, _, url) = storeShortcuts[i]
-                launchStoreLogin(storeName, url, person, profile.id)
-            }.setNegativeButton("취소", null).show()
+    // ===================== 면세품 추가 선택 (딱 2가지) =====================
+
+    private fun showAddChooser() {
+        AlertDialog.Builder(this).setTitle("면세품 추가")
+            .setItems(arrayOf("✏️ 직접 입력 (수기)", "🧾 영수증으로 넣기")) { _, i ->
+                if (i == 0) showQuickEntry(null) else showReceiptMenu()
+            }
+            .setNegativeButton("취소", null).show()
     }
 
-    private fun launchStoreLogin(store: String, url: String, person: String, personId: String? = null) {
-        val pid = personId ?: Profiles.profileForName(this, person).id
-        startActivity(Intent(this, StoreLoginActivity::class.java)
-            .putExtra("store", store).putExtra("url", url)
-            .putExtra("person", person).putExtra("personId", pid))
-    }
+    // ===================== 인원·이름 설정 =====================
 
     /** 인원 수 선택 + 각 사람 이름 입력·변경 + 추가/삭제 */
     private fun showPeopleSettings() {
@@ -295,8 +283,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyPeopleSettings(working: List<Profile>) {
         val before = Profiles.loadProfiles(this)
-        val removed = before.filter { old -> working.none { it.id == old.id } }
-        // 이름 변경 반영 (id 기준이라 로그인 세션은 유지)
+        // 이름 변경 반영 (id 기준)
         val renamed = before.associate { old ->
             old.name to (working.firstOrNull { it.id == old.id }?.name ?: old.name)
         }
@@ -305,7 +292,6 @@ class MainActivity : AppCompatActivity() {
             if (newName != null) p.person = newName
             if (working.none { it.name == p.person }) p.person = working.first().name
         }
-        removed.forEach { PersonSessions.clearPerson(this, it.id) }
         Profiles.saveProfiles(this, working)
         profiles = working.map { it.name }.toMutableList()
         if (selectedPerson != "전체" && selectedPerson !in profiles) {
@@ -314,6 +300,8 @@ class MainActivity : AppCompatActivity() {
         saveAndRefresh(); buildPersonChips()
         toast(profiles.size.toString() + "명으로 설정했습니다")
     }
+
+    // ===================== 화면 생성 =====================
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -324,18 +312,16 @@ class MainActivity : AppCompatActivity() {
         toolbar.inflateMenu(R.menu.main_menu)
         toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                R.id.action_scan -> { showScanChoice(); true }
-                R.id.action_login -> { showLoginChoice(); true }
+                R.id.action_manual -> { showQuickEntry(null); true }
+                R.id.action_receipt -> { showReceiptMenu(); true }
                 R.id.action_people -> { showPeopleSettings(); true }
                 R.id.action_export -> { exportLauncher.launch("dutyfree-backup.json"); true }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
-                R.id.action_sync -> { runManualSync(); true }
                 R.id.action_received -> {
                     statusFilter = if (statusFilter == "pending") "history" else "pending"
                     departureFilter = ""
                     refresh(); true
                 }
-                R.id.action_diag -> { showDiagnostics(); true }
                 R.id.action_oracle -> { showOracleSettings(); true }
                 R.id.action_remind_test -> { PickupReminder.checkAndNotify(this, force = true); toast("D-3 알림을 확인했습니다"); true }
                 R.id.action_update -> { checkUpdate(); true }
@@ -343,11 +329,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 하단 카드: 실시간 동기화 + 영수증 스캔
-        findViewById<MaterialButton>(R.id.loginButton).setOnClickListener { runManualSync() }
-        findViewById<MaterialButton>(R.id.scanButton).setOnClickListener { showScanChoice() }
-        findViewById<TextView>(R.id.syncStatus).setOnClickListener { showDiagnostics() }
-        findViewById<SwipeRefreshLayout>(R.id.swipeRefresh).setOnRefreshListener { runManualSync() }
+        // 하단 카드: 직접 입력(수기) + 영수증으로 넣기
+        findViewById<MaterialButton>(R.id.quickManualButton).setOnClickListener { showQuickEntry(null) }
+        findViewById<MaterialButton>(R.id.quickReceiptButton).setOnClickListener { showReceiptMenu() }
 
         // 목록 아래 작은 링크: 미수령 ↔ 수령완료·취소 지난 내역 보기
         findViewById<TextView>(R.id.historyLink).setOnClickListener {
@@ -369,7 +353,7 @@ class MainActivity : AppCompatActivity() {
         buildPersonChips()
 
         adapter = PurchaseAdapter(
-            onClick = { showEditDialog(it) },
+            onClick = { showQuickEntry(it) },
             onLongClick = { confirmDelete(it) },
             onToggleCheck = { toggleCheck(it) }
         )
@@ -378,7 +362,7 @@ class MainActivity : AppCompatActivity() {
         recycler.adapter = adapter
 
         findViewById<MaterialButton>(R.id.fab).setOnClickListener {
-            showEditDialog(null)
+            showAddChooser()
         }
 
         findViewById<EditText>(R.id.searchInput).addTextChangedListener(object : TextWatcher {
@@ -392,8 +376,8 @@ class MainActivity : AppCompatActivity() {
 
         RateRepo.fetch { refresh() }
         refresh()
-        // 하루 1회 자동 동기화 예약 + 앱 실행 시 자동 확인 (수동 탭 불필요)
-        AutoSync.scheduleDaily(this)
+        // v1.35: 면세점 자동 연동 완전 중단 — 예전 버전이 예약해 둔 작업도 취소
+        AutoSync.disable(this)
         PickupReminder.scheduleDaily(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -402,48 +386,6 @@ class MainActivity : AppCompatActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         }
         PickupReminder.checkAndNotify(this, force = false)
-        AutoSync.syncOnLaunch(this) {
-            purchases = PurchaseStore.load(this); PickupReminder.checkAndNotify(this, force = false); refresh()
-        }
-        startSyncPoll()
-    }
-
-    override fun onDestroy() {
-        syncUiHandler.removeCallbacksAndMessages(null)
-        super.onDestroy()
-    }
-
-    private fun startSyncPoll() {
-        syncUiHandler.removeCallbacks(syncUiRunnable)
-        syncUiHandler.post(syncUiRunnable)
-    }
-
-    private fun updateSyncUi() {
-        try {
-            findViewById<LinearProgressIndicator>(R.id.syncProgress).visibility =
-                if (AutoSync.isRunning()) View.VISIBLE else View.GONE
-            findViewById<TextView>(R.id.syncStatus).text = AutoSync.statusText(this)
-        } catch (e: Exception) { }
-    }
-
-    private fun copyText(label: String, text: String) {
-        try {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText(label, text))
-            toast("클립보드에 복사했습니다")
-        } catch (e: Exception) { toast("복사 실패") }
-    }
-
-    private fun showDiagnostics() {
-        val report = AutoSync.lastReport(this).ifBlank { "아직 동기화 기록이 없습니다." }
-        val diag = AutoSync.lastDiag(this)
-        val full = "[동기화 결과]\n" + report + "\n\n[파싱 진단]\n" + diag
-        AlertDialog.Builder(this)
-            .setTitle("진단 로그")
-            .setMessage(full)
-            .setPositiveButton("닫기", null)
-            .setNeutralButton("전체 복사") { _, _ -> copyText("면세점 진단 로그", full) }
-            .show()
     }
 
     private fun currentPerson(): String =
@@ -506,6 +448,388 @@ class MainActivity : AppCompatActivity() {
         PickupReminder.checkAndNotify(this, force = false)
         refresh()
     }
+
+    /** 저장 직후 썸네일이 비어 있으면 네이버 모바일 이미지 검색 폴백을 백그라운드로 바로 돌린다. */
+    private fun prefetchThumb(p: Purchase) {
+        if (!ThumbSearch.needsAutoSearch(p.name, p.brand, p.imageUrl, p.productUrl)) return
+        ThumbLoader.prefetch(this, p.name, p.brand, p.imageUrl, p.productUrl, p.store) {
+            if (!isFinishing && !isDestroyed) refresh()
+        }
+    }
+
+    // ===================== 초간편 수기 입력 / 수정 =====================
+
+    private fun makeQuickChip(text: String, checked: Boolean, onClick: () -> Unit): Chip =
+        Chip(this, null, R.style.Chip_Text).apply {
+            this.text = text
+            isCheckable = true
+            isChecked = checked
+            setOnClickListener { onClick() }
+        }
+
+    /**
+     * v1.35 초간편 입력 폼.
+     *  - 사람·면세점·수령 구분: 칩 원탭 (면세점은 기타일 때만 이름 입력)
+     *  - 출국일·시간·편명: 기존 DB 조합을 원탭 자동완성 칩으로, 직접 고르기는 날짜/시간 선택 대화상자
+     *  - 상품명만 입력하고 저장해도 등록 가능
+     *  - 저장 & 하나 더: 사람·면세점·구분·출국 정보 유지, 상품명·교환권·금액만 비우고 수량 1
+     *  - 기존 항목 수정도 같은 폼을 재사용한다.
+     */
+    private fun showQuickEntry(existing: Purchase?) {
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_quick_entry, null)
+
+        val personGroup = view.findViewById<ChipGroup>(R.id.quickPersonGroup)
+        val storeGroup = view.findViewById<ChipGroup>(R.id.quickStoreGroup)
+        val customStore = view.findViewById<EditText>(R.id.quickStoreCustom)
+        val channelGroup = view.findViewById<ChipGroup>(R.id.quickChannelGroup)
+        val channelNote = view.findViewById<TextView>(R.id.quickChannelNote)
+        val departureScroll = view.findViewById<HorizontalScrollView>(R.id.quickDepartureScroll)
+        val departureGroup = view.findViewById<ChipGroup>(R.id.quickDepartureGroup)
+        val editDate = view.findViewById<EditText>(R.id.quickDate)
+        val editTime = view.findViewById<EditText>(R.id.quickTime)
+        val editFlight = view.findViewById<EditText>(R.id.quickFlight)
+        val editName = view.findViewById<EditText>(R.id.quickName)
+        val qtyText = view.findViewById<TextView>(R.id.quickQtyText)
+        val btnMinus = view.findViewById<MaterialButton>(R.id.quickQtyMinus)
+        val btnPlus = view.findViewById<MaterialButton>(R.id.quickQtyPlus)
+        val currencyGroup = view.findViewById<ChipGroup>(R.id.quickCurrencyGroup)
+        val editAmount = view.findViewById<EditText>(R.id.quickAmount)
+        val editVoucher = view.findViewById<EditText>(R.id.quickVoucher)
+        val moreToggle = view.findViewById<TextView>(R.id.quickMoreToggle)
+        val moreBox = view.findViewById<LinearLayout>(R.id.quickMoreBox)
+        val statusGroup = view.findViewById<ChipGroup>(R.id.quickStatusGroup)
+        val editStatus = view.findViewById<EditText>(R.id.quickStatus)
+        val editPurchaseDate = view.findViewById<EditText>(R.id.quickPurchaseDate)
+        val editBrand = view.findViewById<EditText>(R.id.quickBrand)
+        val editOption = view.findViewById<EditText>(R.id.quickOption)
+        val editLocation = view.findViewById<EditText>(R.id.quickLocation)
+        val editOrderNo = view.findViewById<EditText>(R.id.quickOrderNo)
+        val editListPrice = view.findViewById<EditText>(R.id.quickListPrice)
+        val editMemo = view.findViewById<EditText>(R.id.quickMemo)
+
+        val last = QuickPrefs.load(this)
+
+        // ---- 사람 ----
+        if (existing != null && existing.person.isNotBlank() && existing.person !in profiles) {
+            profiles.add(existing.person)
+        }
+        var person = when {
+            existing != null && existing.person.isNotBlank() -> existing.person
+            else -> QuickEntry.defaultPerson(last, selectedPerson, profiles)
+        }
+        fun renderPersonChips() {
+            personGroup.removeAllViews()
+            for (name in profiles) {
+                personGroup.addView(makeQuickChip(name, name == person) {
+                    person = name
+                    renderPersonChips()
+                })
+            }
+            personGroup.addView(makeQuickChip("+ 직접입력", false) {
+                promptNewPerson { added ->
+                    if (added !in profiles) {
+                        profiles.add(added)
+                        Profiles.save(this, profiles)
+                        buildPersonChips()
+                    }
+                    person = added
+                    renderPersonChips()
+                }
+            })
+        }
+        renderPersonChips()
+
+        // ---- 면세점 (칩 선택, 기타만 이름 입력) ----
+        var storeChip = if (existing != null) QuickEntry.storeChipFor(existing.store)
+        else QuickEntry.defaultStoreChip(last)
+        if (storeChip == QuickEntry.STORE_OTHER && existing != null && existing.store.isNotBlank()) {
+            customStore.setText(existing.store)
+        }
+        fun renderStoreChips() {
+            storeGroup.removeAllViews()
+            for (s in QuickEntry.storeChips) {
+                storeGroup.addView(makeQuickChip(s, s == storeChip) {
+                    storeChip = s
+                    renderStoreChips()
+                })
+            }
+            customStore.visibility = if (storeChip == QuickEntry.STORE_OTHER) View.VISIBLE else View.GONE
+        }
+        renderStoreChips()
+
+        // ---- 수령 구분 ----
+        var channel = if (existing != null) QuickEntry.channelChipFor(existing.channel)
+        else QuickEntry.defaultChannelFor(last)
+        var channelTouched = existing == null
+        fun renderChannelChips() {
+            channelGroup.removeAllViews()
+            for (c in QuickEntry.channels) {
+                channelGroup.addView(makeQuickChip(c, c == channel) {
+                    channel = c
+                    channelTouched = true
+                    renderChannelChips()
+                })
+            }
+            val keepOriginal = existing != null && !channelTouched &&
+                existing.channel.isNotBlank() && QuickEntry.channelChipFor(existing.channel).isBlank()
+            channelNote.visibility = if (keepOriginal) View.VISIBLE else View.GONE
+            if (keepOriginal) channelNote.text = "현재 구분: " + existing!!.channel + " — 바꾸려면 위에서 선택"
+        }
+        renderChannelChips()
+
+        // ---- 기존 값 채우기 ----
+        if (existing != null) {
+            editDate.setText(existing.pickupDate)
+            editTime.setText(existing.departureTime)
+            editFlight.setText(existing.flightNo)
+            editName.setText(existing.name)
+            editVoucher.setText(existing.voucherNo)
+            editStatus.setText(existing.status)
+            editPurchaseDate.setText(existing.purchaseDate)
+            editBrand.setText(existing.brand)
+            editOption.setText(existing.option)
+            editLocation.setText(existing.location)
+            editOrderNo.setText(existing.orderNo)
+            editListPrice.setText(if (existing.listPriceUsd > 0) Purchase.trimNum(existing.listPriceUsd) else "")
+            editMemo.setText(existing.memo)
+        } else {
+            editStatus.setText("주문완료")
+            editPurchaseDate.setText(LocalDate.now().toString())
+        }
+
+        // ---- 출국일·시간·편명: 기존 DB 조합 원탭 자동완성 칩 ----
+        val departures = QuickEntry.departureSuggestions(purchases, LocalDate.now(), 8)
+        departureScroll.visibility = if (departures.isEmpty()) View.GONE else View.VISIBLE
+        fun clearDepartureChecks() {
+            for (i in 0 until departureGroup.childCount) {
+                (departureGroup.getChildAt(i) as? Chip)?.isChecked = false
+            }
+        }
+        for (d in departures) {
+            val matches = editDate.text.toString().trim() == d.date &&
+                editTime.text.toString().trim() == d.time &&
+                editFlight.text.toString().trim().equals(d.flight, ignoreCase = true)
+            val chip = Chip(this, null, R.style.Chip_Text).apply {
+                text = d.label()
+                isCheckable = true
+                isChecked = matches
+                setOnClickListener {
+                    editDate.setText(d.date)
+                    editTime.setText(d.time)
+                    editFlight.setText(d.flight)
+                    clearDepartureChecks()
+                    isChecked = true
+                }
+            }
+            departureGroup.addView(chip)
+        }
+        // 직접 고치면 자동완성 칩 강조만 해제
+        fun clearOnEdit() = object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { clearDepartureChecks() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        }
+        editDate.addTextChangedListener(clearOnEdit())
+        editTime.addTextChangedListener(clearOnEdit())
+        editFlight.addTextChangedListener(clearOnEdit())
+
+        // ---- 수량 스텝퍼 ----
+        var qty = existing?.quantity?.coerceAtLeast(1) ?: 1
+        fun renderQty() { qtyText.text = qty.toString() }
+        renderQty()
+        btnMinus.setOnClickListener { qty = QuickEntry.qtyStep(qty, -1); renderQty() }
+        btnPlus.setOnClickListener { qty = QuickEntry.qtyStep(qty, 1); renderQty() }
+
+        // ---- 금액 (선택): $ / ₩ 토글 ----
+        var currency = if (existing != null && existing.priceUsd <= 0.0 && existing.priceKrw > 0.0)
+            QuickEntry.CURRENCY_KRW else QuickEntry.CURRENCY_USD
+        if (existing != null) {
+            editAmount.setText(
+                if (currency == QuickEntry.CURRENCY_KRW) QuickEntry.formatAmountInput(existing.priceKrw, currency)
+                else QuickEntry.formatAmountInput(existing.priceUsd, currency)
+            )
+        }
+        fun renderCurrencyChips() {
+            currencyGroup.removeAllViews()
+            currencyGroup.addView(makeQuickChip("$ USD", currency == QuickEntry.CURRENCY_USD) {
+                if (currency != QuickEntry.CURRENCY_USD) {
+                    val amt = editAmount.text.toString().replace(",", "").toDoubleOrNull() ?: 0.0
+                    currency = QuickEntry.CURRENCY_USD
+                    if (amt > 0) editAmount.setText(
+                        QuickEntry.formatAmountInput(
+                            QuickEntry.convertAmount(amt, QuickEntry.CURRENCY_KRW, QuickEntry.CURRENCY_USD, RateRepo.rate),
+                            currency
+                        )
+                    )
+                    renderCurrencyChips()
+                }
+            })
+            currencyGroup.addView(makeQuickChip("₩ KRW", currency == QuickEntry.CURRENCY_KRW) {
+                if (currency != QuickEntry.CURRENCY_KRW) {
+                    val amt = editAmount.text.toString().replace(",", "").toDoubleOrNull() ?: 0.0
+                    currency = QuickEntry.CURRENCY_KRW
+                    if (amt > 0) editAmount.setText(
+                        QuickEntry.formatAmountInput(
+                            QuickEntry.convertAmount(amt, QuickEntry.CURRENCY_USD, QuickEntry.CURRENCY_KRW, RateRepo.rate),
+                            currency
+                        )
+                    )
+                    renderCurrencyChips()
+                }
+            })
+        }
+        renderCurrencyChips()
+
+        // ---- 추가 항목 접기/펴기 ----
+        moreToggle.setOnClickListener {
+            val open = moreBox.visibility != View.VISIBLE
+            moreBox.visibility = if (open) View.VISIBLE else View.GONE
+            moreToggle.text = if (open) "▾ 추가 항목 접기"
+            else "▸ 추가 항목 (상태 · 구매일 · 브랜드 · 옵션 · 지점 · 메모 · 주문번호 · 정가)"
+        }
+        // 상태 빠른 칩
+        for (st in listOf("주문완료", "수령완료", "취소완료")) {
+            statusGroup.addView(makeQuickChip(st, editStatus.text.toString().trim() == st) {
+                editStatus.setText(st)
+                for (i in 0 until statusGroup.childCount) {
+                    (statusGroup.getChildAt(i) as? Chip)?.isChecked = (statusGroup.getChildAt(i) as? Chip)?.text == st
+                }
+            })
+        }
+
+        // ---- 날짜/시간 선택 ----
+        view.findViewById<Button>(R.id.quickDatePick).setOnClickListener { pickDate(editDate) }
+        view.findViewById<Button>(R.id.quickTimePick).setOnClickListener { pickTime(editTime) }
+        view.findViewById<Button>(R.id.quickPurchaseDatePick).setOnClickListener { pickDate(editPurchaseDate) }
+
+        fun collectDraft(): QuickEntry.Draft = QuickEntry.Draft(
+            name = editName.text.toString(),
+            person = person,
+            store = QuickEntry.resolveStore(storeChip, customStore.text.toString()),
+            channel = if (!channelTouched && existing != null) existing.channel else channel,
+            pickupDate = editDate.text.toString(),
+            departureTime = editTime.text.toString(),
+            flightNo = editFlight.text.toString(),
+            quantity = qty,
+            amount = editAmount.text.toString().replace(",", "").trim().toDoubleOrNull() ?: 0.0,
+            currency = currency,
+            voucherNo = editVoucher.text.toString(),
+            status = editStatus.text.toString(),
+            purchaseDate = editPurchaseDate.text.toString(),
+            brand = editBrand.text.toString(),
+            option = editOption.text.toString(),
+            location = editLocation.text.toString(),
+            memo = editMemo.text.toString(),
+            orderNo = editOrderNo.text.toString(),
+            listPriceUsd = editListPrice.text.toString().replace(",", "").trim().toDoubleOrNull() ?: 0.0
+        )
+
+        fun commit(): Purchase? {
+            val p = QuickEntry.buildPurchase(existing, collectDraft(), RateRepo.rate, LocalDate.now()) ?: return null
+            if (existing == null) purchases.add(p)
+            val prev = QuickPrefs.load(this)
+            QuickPrefs.save(
+                this,
+                QuickEntry.LastUsed(
+                    person = person,
+                    store = if (storeChip.isNotBlank()) storeChip else prev.store,
+                    channel = if (channel in QuickEntry.channels && (channelTouched || existing == null)) channel else prev.channel
+                )
+            )
+            saveAndRefresh()
+            prefetchThumb(p)
+            return p
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "면세품 직접 입력" else "면세품 수정")
+            .setView(view)
+            .setPositiveButton("저장", null)
+            .setNegativeButton("취소", null)
+        if (existing == null) builder.setNeutralButton("저장 & 하나 더", null)
+        val dialog = builder.create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (collectDraft().name.isBlank()) {
+                    toast("상품명을 입력해 주세요")
+                    editName.requestFocus()
+                    return@setOnClickListener
+                }
+                commit()?.let {
+                    toast("저장했습니다")
+                    dialog.dismiss()
+                }
+            }
+            if (existing == null) {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                    if (collectDraft().name.isBlank()) {
+                        toast("상품명을 입력해 주세요")
+                        editName.requestFocus()
+                        return@setOnClickListener
+                    }
+                    commit()?.let {
+                        // 사람·면세점·수령 구분·출국 정보는 그대로, 상품명·교환권·금액만 비우고 수량 1
+                        editName.setText("")
+                        editVoucher.setText("")
+                        editAmount.setText("")
+                        qty = 1
+                        renderQty()
+                        editName.requestFocus()
+                        toast("저장했습니다 — 다음 품목을 이어서 입력하세요")
+                    }
+                }
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(getColor(R.color.gold))
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(getColor(R.color.gold_bright))
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(getColor(R.color.text_secondary))
+        }
+        dialog.window?.setSoftInputMode(
+            if (existing == null) WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
+        dialog.show()
+        if (existing == null) editName.requestFocus()
+    }
+
+    private fun promptNewPerson(onAdded: (String) -> Unit) {
+        val input = EditText(this).apply { hint = "이름" }
+        AlertDialog.Builder(this).setTitle("사람 직접입력").setView(input)
+            .setPositiveButton("추가") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isBlank() || name == "전체") {
+                    toast("이름을 입력해 주세요")
+                    return@setPositiveButton
+                }
+                onAdded(name)
+            }
+            .setNegativeButton("취소", null).show()
+    }
+
+    private fun pickDate(target: EditText) {
+        val cur = try {
+            LocalDate.parse(target.text.toString().trim())
+        } catch (e: Exception) {
+            LocalDate.now()
+        }
+        DatePickerDialog(this, { _, y, m, d ->
+            target.setText(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
+        }, cur.year, cur.monthValue - 1, cur.dayOfMonth).show()
+    }
+
+    private fun pickTime(target: EditText) {
+        val cur = try {
+            LocalTime.parse(target.text.toString().trim())
+        } catch (e: Exception) {
+            LocalTime.of(12, 0)
+        }
+        TimePickerDialog(this, { _, h, m ->
+            target.setText(String.format(Locale.US, "%02d:%02d", h, m))
+        }, cur.hour, cur.minute, true).show()
+    }
+
+    // ===================== 목록·필터·요약 =====================
 
     /** 구분 필터 일치. 오프라인 입국장은 오프라인과 입국장 어느 쪽으로 걸러도 보인다. */
     private fun channelMatches(filter: String, channel: String): Boolean = when (filter) {
@@ -595,7 +919,7 @@ class MainActivity : AppCompatActivity() {
             ddayDate.text = "가장 가까운 출국 " + near.first + if (flight.isNotBlank()) " · " + flight else ""
         }
 
-        // ---- 목록 아래 금액 요약 (금액은 최상단에서 내린다) ----
+        // ---- 목록 아래 금액 요약 (금액은 최상단에서 내림) ----
         val whoHonorific = PurchaseStats.honorific(whoLabel)
         findViewById<TextView>(R.id.personLabel).text =
             (if (whoHonorific.isBlank()) "" else whoHonorific + " ") + "미수령 합계"
@@ -636,7 +960,7 @@ class MainActivity : AppCompatActivity() {
         empty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
         empty.text = when {
             historyMode -> "수령완료·취소 내역이 없습니다"
-            purchases.isEmpty() -> "아직 등록된 면세품이 없습니다\n🔐 면세점 로그인 또는 + 로 추가해 보세요"
+            purchases.isEmpty() -> "아직 등록된 면세품이 없습니다\n✏️ + 버튼으로 직접 입력하거나 영수증으로 넣어 보세요"
             else -> "조건에 맞는 미수령 면세품이 없습니다\n검색어나 필터를 바꿔 보세요"
         }
         val historyLink = findViewById<TextView>(R.id.historyLink)
@@ -649,7 +973,6 @@ class MainActivity : AppCompatActivity() {
                 .findItem(R.id.action_received)?.title =
                 if (statusFilter == "pending") "지난 내역 보기" else "미수령만 보기"
         } catch (e: Exception) { }
-        updateSyncUi()
     }
 
     private fun buildFilterChips(storeBase: List<Purchase>) {
@@ -818,129 +1141,13 @@ class MainActivity : AppCompatActivity() {
         popup.show()
     }
 
-    /** 원형 체크 탭: 미수령 ↔ 수령완료 토글. 사용자가 직접 바꾼 상태라 서버 동기화로 덮지 않는다. */
+    /** 원형 체크 탭: 미수령 ↔ 수령완료 토글. */
     private fun toggleCheck(p: Purchase) {
         val wasPending = p.isPendingPickup()
         p.status = if (wasPending) "수령완료" else "주문완료"
         p.manualStatus = true
         saveAndRefresh()
         toast(if (wasPending) "수령완료로 표시했습니다" else "미수령으로 되돌렸습니다")
-    }
-
-    private fun showEditDialog(existing: Purchase?) {
-        val view = LayoutInflater.from(this).inflate(R.layout.dialog_edit_purchase, null)
-        val editName = view.findViewById<EditText>(R.id.editName)
-        val editStore = view.findViewById<EditText>(R.id.editStore)
-        val editOrder = view.findViewById<EditText>(R.id.editOrder)
-        val editQty = view.findViewById<EditText>(R.id.editQty)
-        val editUsd = view.findViewById<EditText>(R.id.editUsd)
-        val editKrw = view.findViewById<EditText>(R.id.editKrw)
-        val editPickup = view.findViewById<EditText>(R.id.editPickup)
-        val editPurchase = view.findViewById<EditText>(R.id.editPurchase)
-        val editFlight = view.findViewById<EditText>(R.id.editFlight)
-        val editLocation = view.findViewById<EditText>(R.id.editLocation)
-        val editMemo = view.findViewById<EditText>(R.id.editMemo)
-        val editBrand = view.findViewById<EditText>(R.id.editBrand)
-        val editOption = view.findViewById<EditText>(R.id.editOption)
-        val editChannel = view.findViewById<Spinner>(R.id.editChannel)
-        val editListUsd = view.findViewById<EditText>(R.id.editListUsd)
-        val editStatus = view.findViewById<EditText>(R.id.editStatus)
-        val editDepartureTime = view.findViewById<EditText>(R.id.editDepartureTime)
-        val editImageUrl = view.findViewById<EditText>(R.id.editImageUrl)
-        val editVoucher = view.findViewById<EditText>(R.id.editVoucher)
-        val channelOptions = listOf("구분 미정", "온라인", "오프라인", "출국장", "입국장", "오프라인 입국장")
-        editChannel.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, channelOptions)
-
-        view.findViewById<TextView>(R.id.quickOrdered).setOnClickListener { editStatus.setText("주문완료") }
-        view.findViewById<TextView>(R.id.quickReceived).setOnClickListener { editStatus.setText("수령완료") }
-        view.findViewById<TextView>(R.id.quickCanceled).setOnClickListener { editStatus.setText("취소완료") }
-
-        if (existing != null) {
-            editName.setText(existing.name)
-            editStore.setText(existing.store)
-            editOrder.setText(existing.orderNo)
-            editQty.setText(existing.quantity.toString())
-            editUsd.setText(if (existing.priceUsd > 0) existing.priceUsd.toString() else "")
-            editKrw.setText(if (existing.priceKrw > 0) existing.priceKrw.toLong().toString() else "")
-            editPickup.setText(existing.pickupDate)
-            editPurchase.setText(existing.purchaseDate)
-            editFlight.setText(existing.flightNo)
-            editLocation.setText(existing.location)
-            editMemo.setText(existing.memo)
-            editBrand.setText(existing.brand)
-            editOption.setText(existing.option)
-            editChannel.setSelection(channelOptions.indexOf(existing.channel).coerceAtLeast(0))
-            editListUsd.setText(if (existing.listPriceUsd > 0) existing.listPriceUsd.toString() else "")
-            editStatus.setText(existing.status)
-            editDepartureTime.setText(existing.departureTime)
-            editImageUrl.setText(existing.imageUrl)
-            editVoucher.setText(existing.voucherNo)
-        } else {
-            editQty.setText("1")
-            editPurchase.setText(LocalDate.now().toString())
-        }
-
-        view.findViewById<Button>(R.id.btnPickup).setOnClickListener { pickDate(editPickup) }
-        view.findViewById<Button>(R.id.btnPurchase).setOnClickListener { pickDate(editPurchase) }
-
-        val builder = AlertDialog.Builder(this)
-            .setTitle(if (existing == null) "면세품 기록 추가" else "면세품 수정")
-            .setView(view)
-            .setPositiveButton("저장") { _, _ ->
-                val usd = editUsd.text.toString().toDoubleOrNull() ?: 0.0
-                var krw = editKrw.text.toString().toDoubleOrNull() ?: 0.0
-                if (krw == 0.0 && usd > 0) krw = usd * RateRepo.rate
-                val p = existing ?: Purchase(id = UUID.randomUUID().toString())
-                p.name = editName.text.toString().trim()
-                p.store = editStore.text.toString().trim()
-                p.orderNo = editOrder.text.toString().trim()
-                p.quantity = editQty.text.toString().toIntOrNull() ?: 1
-                p.priceUsd = usd
-                p.priceKrw = krw
-                p.pickupDate = editPickup.text.toString().trim()
-                p.purchaseDate = editPurchase.text.toString().trim()
-                p.flightNo = editFlight.text.toString().trim()
-                p.location = editLocation.text.toString().trim()
-                p.memo = editMemo.text.toString().trim()
-                p.brand = editBrand.text.toString().trim()
-                p.option = editOption.text.toString().trim()
-                p.channel = channelOptions.getOrElse(editChannel.selectedItemPosition) { "" }
-                    .takeIf { it != "구분 미정" } ?: ""
-                p.listPriceUsd = editListUsd.text.toString().toDoubleOrNull() ?: 0.0
-                val oldStatus = existing?.status ?: ""
-                p.status = editStatus.text.toString().trim()
-                p.departureTime = editDepartureTime.text.toString().trim()
-                p.imageUrl = editImageUrl.text.toString().trim()
-                p.voucherNo = editVoucher.text.toString().trim()
-                if (existing == null) {
-                    p.person = currentPerson()
-                    // 직접 적은 상태(주문완료가 아닌 값)는 수동 변경으로 표시해 동기화에 덮이지 않게 한다
-                    p.manualStatus = p.status.isNotBlank() && p.status != "주문완료"
-                    purchases.add(p)
-                } else if (p.status != oldStatus) {
-                    p.manualStatus = p.status.isNotBlank()
-                }
-                saveAndRefresh()
-            }
-            .setNegativeButton("취소", null)
-        if (existing != null) {
-            builder.setNeutralButton("삭제") { _, _ ->
-                purchases.remove(existing)
-                saveAndRefresh()
-            }
-        }
-        builder.show()
-    }
-
-    private fun pickDate(target: EditText) {
-        val cur = try {
-            LocalDate.parse(target.text.toString().trim())
-        } catch (e: Exception) {
-            LocalDate.now()
-        }
-        DatePickerDialog(this, { _, y, m, d ->
-            target.setText(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
-        }, cur.year, cur.monthValue - 1, cur.dayOfMonth).show()
     }
 
     private fun confirmDelete(p: Purchase) {
@@ -955,12 +1162,14 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ===================== 개인 서버 백업(선택) · 업데이트 =====================
+
     private fun showOracleSettings() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8)
         }
         val info = TextView(this).apply {
-            text = "비워두면 100% 로컬 저장만 사용합니다. 면세점 아이디/비밀번호는 저장하거나 전송하지 않습니다."
+            text = "비워두면 기기에만 저장합니다. 입력한 면세품 기록만 본인 서버로 백업·복원합니다."
             textSize = 12f
         }
         val urlInput = EditText(this).apply {
@@ -973,16 +1182,16 @@ class MainActivity : AppCompatActivity() {
             setText(OracleSync.getToken(this@MainActivity))
         }
         box.addView(info); box.addView(urlInput); box.addView(tokenInput)
-        AlertDialog.Builder(this).setTitle("개인 Oracle 서버 동기화")
+        AlertDialog.Builder(this).setTitle("개인 서버 백업 (선택)")
             .setView(box)
             .setPositiveButton("저장 후 업로드") { _, _ ->
                 OracleSync.saveConfig(this, urlInput.text.toString(), tokenInput.text.toString())
-                toast("Oracle 서버로 업로드 중...")
+                toast("서버로 업로드 중...")
                 OracleSync.push(this, Profiles.loadProfiles(this), purchases) { _, m -> toast(m) }
             }
             .setNeutralButton("서버에서 불러오기") { _, _ ->
                 OracleSync.saveConfig(this, urlInput.text.toString(), tokenInput.text.toString())
-                toast("Oracle 서버에서 불러오는 중...")
+                toast("서버에서 불러오는 중...")
                 OracleSync.pull(this) { ok, m, loaded ->
                     if (ok && loaded != null) { purchases = loaded.toMutableList(); saveAndRefresh() }
                     toast(m)
@@ -992,32 +1201,6 @@ class MainActivity : AppCompatActivity() {
                 OracleSync.saveConfig(this, urlInput.text.toString(), tokenInput.text.toString())
             }
             .show()
-    }
-
-    private fun runManualSync() {
-        if (AutoSync.isRunning()) {
-            toast("이미 동기화 중입니다")
-            try { findViewById<SwipeRefreshLayout>(R.id.swipeRefresh).isRefreshing = false } catch (e: Exception) { }
-            return
-        }
-        toast("저장된 로그인으로 면세점 확인 중...")
-        updateSyncUi()
-        AutoSync.syncAll(this) {
-            try { findViewById<SwipeRefreshLayout>(R.id.swipeRefresh).isRefreshing = false } catch (e: Exception) { }
-            purchases = PurchaseStore.load(this)
-            PickupReminder.checkAndNotify(this, force = false)
-            refresh()
-            val report = AutoSync.lastReport(this).ifBlank { AutoSync.statusText(this) }
-            AlertDialog.Builder(this)
-                .setTitle("자동 동기화 결과")
-                .setMessage(report)
-                .setPositiveButton("확인", null)
-                .setNeutralButton("진단 로그 복사") { _, _ ->
-                    copyText("면세점 진단 로그", report + "\n\n" + AutoSync.lastDiag(this))
-                }
-                .show()
-        }
-        refresh()
     }
 
     private fun checkUpdate() {

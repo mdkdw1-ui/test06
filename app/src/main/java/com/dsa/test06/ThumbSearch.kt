@@ -189,4 +189,17 @@ object ThumbSearch {
     /** 캐시 키: 상품명+브랜드만 사용(개인정보 없음). */
     fun productKey(name: String, brand: String = ""): String =
         normalize(brand + name).ifBlank { normalize(name) }
+
+    /**
+     * v1.35: 저장 직후 자동 썸네일 검색(네이버 모바일 이미지 폴백)을 돌려야 하는지.
+     *  - 직접 이미지 주소(imageUrl)가 이미 있으면 검색하지 않는다.
+     *  - 상품명(또는 브랜드)이 있어 검색어를 만들 수 있으면 검색한다.
+     *  - 교환권·출국일·사람 이름은 검색어에 쓰지 않는다(개인정보 미전송).
+     */
+    fun needsAutoSearch(
+        name: String, brand: String = "", imageUrl: String = "", productUrl: String = ""
+    ): Boolean {
+        if (imageUrl.isNotBlank()) return false
+        return productKey(name, brand).isNotBlank()
+    }
 }
