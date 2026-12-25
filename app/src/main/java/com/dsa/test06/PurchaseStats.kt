@@ -59,6 +59,58 @@ object PurchaseStats {
         else -> "기타"
     }
 
+    /** 면세점별 미수령 건수(화면 표시용 짧은 이름 + 건수). */
+    data class StoreCount(val name: String, val count: Int) {
+        fun text(): String = name + " " + count
+    }
+
+    /**
+     * 미수령 건을 면세점별로 센다.
+     * - 순서는 storeFilters(현대·신세계·롯데·신라아이파크·신라)
+     * - 0건인 면세점은 생략한다
+     * - 면세점 이름이 없거나 목록에 없는 건은 맨 뒤 '기타'로 묶는다
+     */
+    fun pendingStoreCounts(pending: List<Purchase>): List<StoreCount> {
+        val counts = LinkedHashMap<String, Int>()
+        storeFilters.forEach { counts[it] = 0 }
+        var other = 0
+        pending.forEach { p ->
+            val key = storeKeyOf(p.store)
+            if (counts.containsKey(key)) counts[key] = counts[key]!! + 1 else other++
+        }
+        val out = counts.filterValues { it > 0 }.map { StoreCount(it.key, it.value) }.toMutableList()
+        if (other > 0) out.add(StoreCount("기타", other))
+        return out
+    }
+
+    /** "신세계 3 · 롯데 1 · 신라 2" 형태의 면세점별 미수령 개수 문구. 미수령이 없으면 "". */
+    fun storeBreakdownText(pending: List<Purchase>): String =
+        pendingStoreCounts(pending).joinToString(" · ") { it.text() }
+
+    /**
+     * 호칭 '님'을 붙인다. 이미 '님'으로 끝나면 중복으로 붙이지 않는다("박현주님님" 방지).
+     * '전체'와 빈 이름에는 붙이지 않는다.
+     */
+    fun honorific(name: String): String {
+        val n = name.trim()
+        if (n.isBlank() || n == "전체" || n.endsWith("님")) return n
+        return n + "님"
+    }
+
+    /** 최상단 제목: "박현주님 챙길 면세품 3건" / "전체 챙길 면세품 3건" / "챙길 면세품 0건". */
+    fun heroTitle(who: String, count: Int): String {
+        val h = honorific(who)
+        return (if (h.isBlank()) "" else h + " ") + "챙길 면세품 " + count + "건"
+    }
+
+    /**
+     * 목록에 보여줄 상태인지.
+     * - 첫 화면 기본(history=false): 미수령만
+     * - 지난 내역 보기(history=true): 수령완료·취소 등 미수령이 아닌 것만
+     */
+    fun matchesListMode(p: Purchase, history: Boolean): Boolean =
+        if (history) bucketOf(p) != BUCKET_PENDING else bucketOf(p) == BUCKET_PENDING
+
     fun krwOf(p: Purchase, rate: Double): Double = if (p.priceKrw > 0) p.priceKrw else p.priceUsd * rate
     fun sumUsd(items: List<Purchase>): Double = items.sumOf { it.priceUsd }
     fun sumKrw(items: List<Purchase>, rate: Double): Double = items.sumOf { krwOf(it, rate) }
@@ -149,8 +201,13 @@ object PurchaseStats {
         val nearestFlight: String?,
         val daysUntil: Long?,
         val undatedCount: Int,
-        val pastCount: Int
+        val pastCount: Int,
+        /** 면세점별 미수령 건수(0건인 면세점은 제외). */
+        val storeCounts: List<StoreCount> = emptyList()
     ) {
+        /** 타일 면세점 줄: "신세계 2 · 롯데 1". 미수령이 없으면 "". */
+        fun storeText(): String = storeCounts.joinToString(" · ") { it.text() }
+
         /** 타일 D-day 문구 */
         fun ddayText(): String = when {
             pendingCount <= 0 -> "챙길 없음"
@@ -201,7 +258,8 @@ object PurchaseStats {
                 nearestFlight = flight,
                 daysUntil = near?.second,
                 undatedCount = undated,
-                pastCount = past
+                pastCount = past,
+                storeCounts = pendingStoreCounts(items)
             )
         }
     }

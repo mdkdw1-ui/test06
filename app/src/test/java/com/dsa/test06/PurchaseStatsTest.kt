@@ -234,4 +234,93 @@ class PurchaseStatsTest {
         assertEquals("D-52", PurchaseStats.ddayLabel(52))
         assertEquals("D+7", PurchaseStats.ddayLabel(-7))
     }
+
+    // ---- v1.26: 호칭(님) · 면세점별 미수령 개수 · 미수령 전용 목록 ----
+
+    @Test
+    fun heroTitleAddsHonorificToPersonButNotToAllAndNeverDoublesNim() {
+        assertEquals("박현주님 챙길 면세품 3건", PurchaseStats.heroTitle("박현주", 3))
+        assertEquals("전체 챙길 면세품 5건", PurchaseStats.heroTitle("전체", 5))
+        assertEquals("챙길 면세품 0건", PurchaseStats.heroTitle("", 0))
+        // 이미 '님'으로 끝나는 이름은 '님님'이 되지 않는다
+        assertEquals("박현주님", PurchaseStats.honorific("박현주님"))
+        assertEquals("박현주님 챙길 면세품 2건", PurchaseStats.heroTitle("박현주님", 2))
+        assertEquals("박현주님 챙길 면세품 2건", PurchaseStats.heroTitle(" 박현주님 ", 2))
+        assertEquals("전체", PurchaseStats.honorific("전체"))
+        assertEquals("", PurchaseStats.honorific("  "))
+    }
+
+    @Test
+    fun pendingStoreCountsCountOnlyPendingAndOmitZeroStores() {
+        val items = listOf(
+            Purchase(name = "a", store = "신세계면세점", status = "주문완료"),
+            Purchase(name = "b", store = "신세계면세점", status = "상품이동중"),
+            Purchase(name = "c", store = "신세계면세점", status = "인도장도착"),
+            Purchase(name = "d", store = "롯데면세점", status = "주문완료"),
+            Purchase(name = "e", store = "신라면세점", status = "결제완료"),
+            Purchase(name = "f", store = "신라면세점", status = "상품준비"),
+            // 수령완료·취소는 세지 않는다
+            Purchase(name = "g", store = "현대면세점", status = "수령완료"),
+            Purchase(name = "h", store = "현대면세점", status = "취소완료"),
+            Purchase(name = "i", store = "신라면세점", status = "취소처리중")
+        )
+        val pending = items.filter { PurchaseStats.bucketOf(it) == PurchaseStats.BUCKET_PENDING }
+        val counts = PurchaseStats.pendingStoreCounts(pending)
+        // storeFilters 순서(현대·신세계·롯데·신라아이파크·신라) 중 0건인 현대·신라아이파크는 생략
+        assertEquals(listOf("신세계", "롯데", "신라"), counts.map { it.name })
+        assertEquals(listOf(3, 1, 2), counts.map { it.count })
+        assertEquals("신세계 3 · 롯데 1 · 신라 2", PurchaseStats.storeBreakdownText(pending))
+        assertEquals("", PurchaseStats.storeBreakdownText(emptyList()))
+    }
+
+    @Test
+    fun pendingStoreCountsHandleShillaIParkAndUnknownStores() {
+        val pending = listOf(
+            Purchase(name = "a", store = "신라아이파크면세점", status = "주문완료"),
+            Purchase(name = "b", store = "신라면세점", status = "주문완료"),
+            Purchase(name = "c", store = "", status = "주문완료"),
+            Purchase(name = "d", store = "기타면세점", status = "주문완료")
+        )
+        assertEquals("신라아이파크 1 · 신라 1 · 기타 2", PurchaseStats.storeBreakdownText(pending))
+        // 신라아이파크가 신라로 합쳐지지 않는다
+        assertEquals(listOf("신라아이파크", "신라", "기타"), PurchaseStats.pendingStoreCounts(pending).map { it.name })
+    }
+
+    @Test
+    fun personPendingSummariesCarryPerStoreCountsForEachPerson() {
+        val items = listOf(
+            Purchase(name = "a", person = "박현주", store = "신세계면세점", status = "주문완료", pickupDate = "2027-02-15"),
+            Purchase(name = "b", person = "박현주", store = "신세계면세점", status = "상품준비", pickupDate = "2027-02-15"),
+            Purchase(name = "c", person = "박현주", store = "롯데면세점", status = "인도장도착", pickupDate = "2027-02-15"),
+            Purchase(name = "d", person = "김동원", store = "신라면세점", status = "주문완료", pickupDate = "2026-12-30"),
+            Purchase(name = "e", person = "김동원", store = "현대면세점", status = "수령완료", pickupDate = "2026-12-30")
+        )
+        val list = PurchaseStats.personPendingSummaries(listOf("박현주", "김동원", "빈사람"), items, today)
+        val park = list.first { it.name == "박현주" }
+        assertEquals("신세계 2 · 롯데 1", park.storeText())
+        val kim = list.first { it.name == "김동원" }
+        assertEquals("신라 1", kim.storeText())
+        val empty = list.first { it.name == "빈사람" }
+        assertEquals("", empty.storeText())
+        assertEquals(emptyList<PurchaseStats.StoreCount>(), empty.storeCounts)
+    }
+
+    @Test
+    fun listModeShowsOnlyPendingByDefaultAndOnlyHistoryWhenRequested() {
+        val pending = Purchase(name = "p", status = "주문완료")
+        val moving = Purchase(name = "m", status = "상품이동중")
+        val received = Purchase(name = "r", status = "인도완료")
+        val canceled = Purchase(name = "c", status = "취소완료")
+        val failed = Purchase(name = "f", status = "결제실패")
+        val items = listOf(pending, moving, received, canceled, failed)
+
+        val main = items.filter { PurchaseStats.matchesListMode(it, history = false) }
+        assertEquals(listOf("p", "m"), main.map { it.name })
+
+        val history = items.filter { PurchaseStats.matchesListMode(it, history = true) }
+        assertEquals(listOf("r", "c", "f"), history.map { it.name })
+
+        // 미수령 + 지난 내역 = 전체 데이터(내부 데이터는 그대로 보존)
+        assertEquals(items.size, main.size + history.size)
+    }
 }

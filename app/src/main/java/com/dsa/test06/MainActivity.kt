@@ -55,7 +55,7 @@ class MainActivity : AppCompatActivity() {
     private var query = ""
     private var profiles: MutableList<String> = mutableListOf()
     private var selectedPerson = ""
-    // 상태 필터: pending(미수령·기본) / received(구매·수령) / canceled(취소 등) / all(전체)
+    // 목록 모드: pending(미수령만·기본) / history(수령완료·취소 지난 내역 보기)
     private var statusFilter = "pending"
     private var storeFilter = ""      // ""=전체, 현대/신세계/롯데/신라아이파크/신라
     private var channelFilter = ""    // ""=전체, 온라인/오프라인/출국장/입국장
@@ -212,7 +212,7 @@ class MainActivity : AppCompatActivity() {
         val labels = storeShortcuts.map { (storeName, label, _) ->
             label + if (PersonSessions.hasSession(this, profile.id, storeName)) "  (로그인 저장됨)" else ""
         }.toTypedArray()
-        AlertDialog.Builder(this).setTitle(person + " 님 면세점 로그인해서 가져오기")
+        AlertDialog.Builder(this).setTitle(PurchaseStats.honorific(person) + " 면세점 로그인해서 가져오기")
             .setItems(labels) { _, i ->
                 val (storeName, _, url) = storeShortcuts[i]
                 launchStoreLogin(storeName, url, person, profile.id)
@@ -329,7 +329,8 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
                 R.id.action_sync -> { runManualSync(); true }
                 R.id.action_received -> {
-                    statusFilter = if (statusFilter == "pending") "received" else "pending"
+                    statusFilter = if (statusFilter == "pending") "history" else "pending"
+                    departureFilter = ""
                     refresh(); true
                 }
                 R.id.action_diag -> { showDiagnostics(); true }
@@ -346,10 +347,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.syncStatus).setOnClickListener { showDiagnostics() }
         findViewById<SwipeRefreshLayout>(R.id.swipeRefresh).setOnRefreshListener { runManualSync() }
 
-        // 히어로 3칸 상태 타일 탭 → 해당 상태 필터
-        findViewById<View>(R.id.tilePending).setOnClickListener { setStatusFilter("pending") }
-        findViewById<View>(R.id.tileReceived).setOnClickListener { setStatusFilter("received") }
-        findViewById<View>(R.id.tileCanceled).setOnClickListener { setStatusFilter("canceled") }
+        // 목록 아래 작은 링크: 미수령 ↔ 수령완료·취소 지난 내역 보기
+        findViewById<TextView>(R.id.historyLink).setOnClickListener {
+            statusFilter = if (statusFilter == "pending") "history" else "pending"
+            departureFilter = ""
+            refresh()
+        }
 
         findViewById<TextView>(R.id.channelButton).setOnClickListener { showChannelMenu() }
         findViewById<TextView>(R.id.sortButton).setOnClickListener { showSortMenu() }
@@ -419,11 +422,6 @@ class MainActivity : AppCompatActivity() {
                 if (AutoSync.isRunning()) View.VISIBLE else View.GONE
             findViewById<TextView>(R.id.syncStatus).text = AutoSync.statusText(this)
         } catch (e: Exception) { }
-    }
-
-    private fun setStatusFilter(v: String) {
-        statusFilter = v
-        refresh()
     }
 
     private fun copyText(label: String, text: String) {
@@ -515,12 +513,9 @@ class MainActivity : AppCompatActivity() {
         else -> channel == filter
     }
 
-    private fun statusMatch(p: Purchase): Boolean = when (statusFilter) {
-        "pending" -> PurchaseStats.bucketOf(p) == PurchaseStats.BUCKET_PENDING
-        "received" -> PurchaseStats.bucketOf(p) == PurchaseStats.BUCKET_RECEIVED
-        "canceled" -> PurchaseStats.bucketOf(p) == PurchaseStats.BUCKET_CANCELED
-        else -> true
-    }
+    // 첫 화면은 미수령만. '지난 내역 보기'에서는 수령완료·취소만 보여준다.
+    private fun statusMatch(p: Purchase): Boolean =
+        PurchaseStats.matchesListMode(p, statusFilter == "history")
 
     private fun filteredSorted(): List<Purchase> {
         val list = purchases.filter { p ->
@@ -572,7 +567,15 @@ class MainActivity : AppCompatActivity() {
         populatePersonTiles(today)
 
         // 현재 보기(전체 또는 선택한 사람)의 가장 가까운 출국 D-day
-        findViewById<TextView>(R.id.heroLabel).text = whoLabel + " 챙길 면세품 " + pending.size + "건"
+        findViewById<TextView>(R.id.heroLabel).text = PurchaseStats.heroTitle(whoLabel, pending.size)
+        val heroStores = findViewById<TextView>(R.id.heroStores)
+        val breakdown = PurchaseStats.storeBreakdownText(pending)
+        if (breakdown.isBlank()) {
+            heroStores.visibility = View.GONE
+        } else {
+            heroStores.visibility = View.VISIBLE
+            heroStores.text = "면세점별  " + breakdown
+        }
         val ddayBadge = findViewById<TextView>(R.id.ddayBadge)
         val ddayDate = findViewById<TextView>(R.id.ddayDateText)
         val near = PurchaseStats.nearestDeparture(pending, today)
@@ -590,15 +593,10 @@ class MainActivity : AppCompatActivity() {
             ddayDate.text = "가장 가까운 출국 " + near.first + if (flight.isNotBlank()) " · " + flight else ""
         }
 
-        findViewById<TextView>(R.id.tilePendingCount).text = pending.size.toString()
-        findViewById<TextView>(R.id.tileReceivedCount).text = received.size.toString()
-        findViewById<TextView>(R.id.tileCanceledCount).text = canceled.size.toString()
-        findViewById<View>(R.id.tilePending).isSelected = statusFilter == "pending"
-        findViewById<View>(R.id.tileReceived).isSelected = statusFilter == "received"
-        findViewById<View>(R.id.tileCanceled).isSelected = statusFilter == "canceled"
-
         // ---- 목록 아래 금액 요약 (금액은 최상단에서 내린다) ----
-        findViewById<TextView>(R.id.personLabel).text = whoLabel + " 미수령 합계"
+        val whoHonorific = PurchaseStats.honorific(whoLabel)
+        findViewById<TextView>(R.id.personLabel).text =
+            (if (whoHonorific.isBlank()) "" else whoHonorific + " ") + "미수령 합계"
         findViewById<TextView>(R.id.totalUsd).text = PurchaseStats.formatUsd(pendingUsd)
         findViewById<TextView>(R.id.totalKrw).text =
             PurchaseStats.formatKrw(pendingKrw) + " · " + pending.size + "건"
@@ -623,31 +621,36 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.rateText).text =
             "1 USD = " + NumberFormat.getNumberInstance(Locale.KOREA).format(rate.toLong()) + " KRW"
 
-        // ---- ③ 필터 칩 (건수 포함) ----
+        // ---- ③ 면세점 필터 칩 (건수 포함) ----
         val storeBase = mineAll.filter { statusMatch(it) }
-        val statusBase = mineAll.filter { storeFilter.isBlank() || PurchaseStats.storeKeyOf(it.store) == storeFilter }
-        buildFilterChips(storeBase, statusBase)
+        buildFilterChips(storeBase)
 
-        // ---- ④ 목록 ----
+        // ---- ④ 목록 (첫 화면은 미수령만, 지난 내역은 링크로만) ----
+        val historyMode = statusFilter == "history"
         val sorted = filteredSorted()
         adapter.submit(buildRows(sorted))
         findViewById<TextView>(R.id.listCountText).text = sorted.size.toString() + "건"
         val empty = findViewById<TextView>(R.id.emptyText)
         empty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
         empty.text = when {
+            historyMode -> "수령완료·취소 내역이 없습니다"
             purchases.isEmpty() -> "아직 등록된 면세품이 없습니다\n🔐 면세점 로그인 또는 + 로 추가해 보세요"
-            else -> "조건에 맞는 면세품이 없습니다\n검색어나 필터를 바꿔 보세요"
+            else -> "조건에 맞는 미수령 면세품이 없습니다\n검색어나 필터를 바꿔 보세요"
         }
+        val historyLink = findViewById<TextView>(R.id.historyLink)
+        val histCount = received.size + canceled.size
+        historyLink.text = if (historyMode) "← 미수령만 보기"
+            else "수령완료·취소 내역 " + histCount + "건 보기 ›"
         updateChannelSortButtons()
         try {
             findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar).menu
                 .findItem(R.id.action_received)?.title =
-                if (statusFilter == "pending") "수령완료 보기" else "미수령 보기"
+                if (statusFilter == "pending") "지난 내역 보기" else "미수령만 보기"
         } catch (e: Exception) { }
         updateSyncUi()
     }
 
-    private fun buildFilterChips(storeBase: List<Purchase>, statusBase: List<Purchase>) {
+    private fun buildFilterChips(storeBase: List<Purchase>) {
         val sg = findViewById<ChipGroup>(R.id.storeGroup)
         sg.removeAllViews()
         fun addChip(group: ChipGroup, text: String, checked: Boolean, onClick: () -> Unit) {
@@ -666,16 +669,6 @@ class MainActivity : AppCompatActivity() {
                 refresh()
             }
         }
-
-        val stg = findViewById<ChipGroup>(R.id.statusGroup)
-        stg.removeAllViews()
-        val nPending = statusBase.count { PurchaseStats.bucketOf(it) == PurchaseStats.BUCKET_PENDING }
-        val nReceived = statusBase.count { PurchaseStats.bucketOf(it) == PurchaseStats.BUCKET_RECEIVED }
-        val nCanceled = statusBase.count { PurchaseStats.bucketOf(it) == PurchaseStats.BUCKET_CANCELED }
-        addChip(stg, "전체 " + statusBase.size, statusFilter == "all") { setStatusFilter("all") }
-        addChip(stg, "미수령 " + nPending, statusFilter == "pending") { setStatusFilter("pending") }
-        addChip(stg, "수령완료 " + nReceived, statusFilter == "received") { setStatusFilter("received") }
-        addChip(stg, "취소 등 " + nCanceled, statusFilter == "canceled") { setStatusFilter("canceled") }
     }
 
     /** 최상단 사람별 타일: 사람마다 미수령 개수(크게)와 가장 가까운 출국 D-day를 보여준다. 탭하면 그 사람으로 필터. */
@@ -689,6 +682,14 @@ class MainActivity : AppCompatActivity() {
             val count = v.findViewById<TextView>(R.id.tilePersonCount)
             count.text = s.pendingCount.toString() + "건"
             count.setTextColor(Color.parseColor(if (s.pendingCount > 0) "#F6DC9E" else "#7C8DA8"))
+            val stores = v.findViewById<TextView>(R.id.tilePersonStores)
+            val storeText = s.storeText()
+            if (storeText.isBlank()) {
+                stores.visibility = View.GONE
+            } else {
+                stores.visibility = View.VISIBLE
+                stores.text = storeText
+            }
             val pill = v.findViewById<TextView>(R.id.tilePersonDday)
             pill.text = s.ddayText()
             when (s.ddayTone()) {

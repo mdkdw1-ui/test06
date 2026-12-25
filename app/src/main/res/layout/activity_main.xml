@@ -87,7 +87,7 @@
                                     android:layout_height="wrap_content"
                                     android:text="전체 챙길 면세품 0건"
                                     android:textColor="@color/gold"
-                                    android:textSize="12.5sp"
+                                    android:textSize="13.5sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -95,7 +95,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="3dp"
-                                    android:singleLine="true"
+                                    android:maxLines="2"
                                     android:text="챙길 면세품 없음"
                                     android:textColor="@color/text_primary"
                                     android:textSize="15sp"
@@ -120,11 +120,30 @@
                                 android:visibility="gone" />
                         </LinearLayout>
 
+                        <!-- 면세점별 미수령 개수 (0건 면세점은 생략) -->
+                        <TextView
+                            android:id="@+id/heroStores"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_pill_neutral"
+                            android:lineSpacingExtra="2dp"
+                            android:maxLines="3"
+                            android:paddingStart="11dp"
+                            android:paddingTop="5dp"
+                            android:paddingEnd="11dp"
+                            android:paddingBottom="5dp"
+                            android:text="면세점별  신세계 3 · 롯데 1"
+                            android:textColor="@color/gold_bright"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="14dp"
-                            android:text="사람별 챙길 면세품 · 출국 D-day"
+                            android:text="사람별 챙길 면세품 · 면세점별 미수령 · 출국 D-day"
                             android:textColor="@color/gold"
                             android:textSize="12sp"
                             android:textStyle="bold" />
@@ -144,113 +163,6 @@
                                 android:orientation="horizontal" />
                         </HorizontalScrollView>
 
-                        <!-- 상태 요약 타일 (탭 → 상태 필터) -->
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:orientation="horizontal">
-
-                            <LinearLayout
-                                android:id="@+id/tilePending"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginEnd="5dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_tile_selector"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:orientation="vertical"
-                                android:paddingTop="7dp"
-                                android:paddingBottom="7dp">
-
-                                <TextView
-                                    android:id="@+id/tilePendingCount"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:includeFontPadding="false"
-                                    android:text="0"
-                                    android:textColor="@color/gold_bright"
-                                    android:textSize="17sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="2dp"
-                                    android:text="미수령"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <LinearLayout
-                                android:id="@+id/tileReceived"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                android:layout_marginEnd="5dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_tile_selector"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:orientation="vertical"
-                                android:paddingTop="7dp"
-                                android:paddingBottom="7dp">
-
-                                <TextView
-                                    android:id="@+id/tileReceivedCount"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:includeFontPadding="false"
-                                    android:text="0"
-                                    android:textColor="@color/ok_green"
-                                    android:textSize="17sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="2dp"
-                                    android:text="구매/수령"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <LinearLayout
-                                android:id="@+id/tileCanceled"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="5dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_tile_selector"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:orientation="vertical"
-                                android:paddingTop="7dp"
-                                android:paddingBottom="7dp">
-
-                                <TextView
-                                    android:id="@+id/tileCanceledCount"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:includeFontPadding="false"
-                                    android:text="0"
-                                    android:textColor="@color/danger_red"
-                                    android:textSize="17sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="2dp"
-                                    android:text="취소 등"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-                        </LinearLayout>
                     </LinearLayout>
 
                     <!-- ② 컴팩트 필터 & 검색 -->
@@ -286,21 +198,6 @@
                             app:singleSelection="true" />
                     </HorizontalScrollView>
 
-                    <HorizontalScrollView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:clipToPadding="false"
-                        android:paddingEnd="24dp"
-                        android:scrollbars="none">
-
-                        <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/statusGroup"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            app:singleLine="true"
-                            app:singleSelection="true" />
-                    </HorizontalScrollView>
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -379,6 +276,23 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp"
                         android:visibility="gone" />
+
+                    <!-- 지난 내역(수령완료·취소) 보기: 작은 링크 하나만 남긴다 -->
+                    <TextView
+                        android:id="@+id/historyLink"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="end"
+                        android:paddingStart="10dp"
+                        android:paddingTop="8dp"
+                        android:paddingEnd="4dp"
+                        android:paddingBottom="8dp"
+                        android:text="수령완료·취소 내역 0건 보기 ›"
+                        android:textColor="@color/text_muted"
+                        android:textSize="11.5sp" />
 
                     <!-- ④ 목록 아래: 금액 요약 (금액은 최상단에서 내림) -->
                     <LinearLayout
