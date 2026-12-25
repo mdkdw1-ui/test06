@@ -619,4 +619,36 @@ ${'$'}2
         )[0]
         assertEquals("https://cdn.ssgdfs.com/alo.jpg", proto.imageUrl)
     }
+
+    // ---- v1.30: 신세계 오프라인 지점 실측 12건 회귀 (주문완료 3 + 인도완료 8 + 취소완료 1) ----
+
+    @Test
+    fun shinsegaeOfflineTwelveRealOrdersStayTwelveValidOrders() {
+        val blocks = mutableListOf<String>()
+        // 주문완료 3건 (실측 교환권번호·구매일)
+        blocks += ssgOffBlock("2026.12.22", "명동점", "알로에99%촉촉수딩젤2", "0526122216700002",
+            "2027.02.15", "16:05", "MU268", "주문완료", "${'$'}2", "2,681원")
+        blocks += ssgOffBlock("2026.12.20", "명동점", "알로에99%촉촉수딩젤2", "0526122016700005",
+            "2027.02.15", "16:05", "MU268", "주문완료", "${'$'}2", "2,681원")
+        blocks += ssgOffBlock("2026.12.18", "명동점", "알로에99%촉촉수딩젤2", "0526121816700003",
+            "2027.02.15", "16:05", "MU268", "주문완료", "${'$'}2", "2,681원")
+        // 인도완료 8건
+        for (i in 1..8) {
+            val dn = (i + 3).toString().padStart(2, '0')
+            blocks += ssgOffBlock("2026.11.$dn", "인천공항1터미널점", "알로에99%촉촉수딩젤2",
+                "0526110${dn}1670000$i", "2026.12.$dn", "09:30", "KE123", "인도완료", "${'$'}2", "2,681원")
+        }
+        // 취소완료 1건
+        blocks += ssgOffBlock("2026.09.01", "명동점", "알로에99%촉촉수딩젤2", "0526090116700001",
+            "2026.09.15", "13:40", "OZ456", "취소완료", "${'$'}2", "2,681원")
+
+        val text = blocks.joinToString("\n") + "\n===FULL===\n" + ssgStatusFilterLine
+        val items = ImportParser.parse(text, "신세계면세점", "오프라인", forceChannel = true)
+        assertEquals(12, items.size)
+        assertEquals(12, OrderTabs.validCount(items))
+        assertEquals(3, items.count { it.status == "주문완료" })
+        assertEquals(8, items.count { it.status == "인도완료" })
+        assertEquals(1, items.count { it.status == "취소완료" })
+        assertEquals(12, items.map { it.voucherNo }.toSet().size)
+    }
 }

@@ -573,6 +573,61 @@ function okImg(src){return !!src&&!/icon|logo|badge|btn|arrow|blank|spacer|sprit
 function cssUrl(el){try{var s=(el&&el.getAttribute)?(el.getAttribute('style')||''):'';var m=s.match(/url\(\s*['"]?([^'")]+)['"]?\s*\)/i);return m?abs(m[1]):'';}catch(_){return '';}}
 function goodSrc(img){if(!img)return '';var raw=img.currentSrc||img.getAttribute('src')||img.getAttribute('data-src')||img.getAttribute('data-original')||img.getAttribute('data-lazy-src')||img.getAttribute('data-lazy')||img.getAttribute('data-img')||img.getAttribute('data-url')||'';var u=abs(raw);if(u&&okImg(u))return u;var bg=cssUrl(img);return (bg&&okImg(bg))?bg:'';}
 function prodLink(scope){try{var as=scope.querySelectorAll('a[href]');for(var q=0;q<as.length&&q<40;q++){var h=abs(as[q].getAttribute('href')||'');if(!h||!/^https?:/i.test(h))continue;if(/product|goods|prd|item|detail|search\/p/i.test(h))return h;}}catch(_){}return '';}
+// v1.30: 한 래퍼 카드 안에 '주문번호'가 여러 번 있는 화면(롯데 온라인 주문내역 총 4건 등)을
+// 주문번호 1개씩인 카드로 쪼개기 위한 도우미들. 진단에는 태그/클래스 이름만 남긴다.
+function orderNoCntOf(t){return ((t||'').match(/주문\s*번호/g)||[]).length;}
+function tagCls(n){if(!n)return '';var c=((n.className&&typeof n.className==='string')?n.className:'').split(/\s+/).filter(Boolean).slice(0,2).join('.');return (n.tagName||'').toLowerCase()+(c?'.'+c:'');}
+function chainDesc(n){var p=[],d=0;while(n&&n.nodeType===1&&d<4){p.unshift(tagCls(n));n=n.parentElement;d++;}return p.join('>');}
+function kidsPattern(n){if(!n||!n.children)return '';var c={},o=[];for(var i=0;i<n.children.length&&i<14;i++){var s=tagCls(n.children[i]);c[s]=(c[s]||0)+1;}for(var k in c)o.push(k+'×'+c[k]);return o.join(',');}
+function oneEachOrderChild(root){
+  if(!root||!root.children||!root.children.length)return null;
+  var kids=[],i;
+  for(i=0;i<root.children.length;i++)kids.push(root.children[i]);
+  var ones=kids.filter(function(k){return orderNoCntOf(etext(k))===1;});
+  if(ones.length>=2)return ones;
+  for(i=0;i<kids.length;i++){
+    if(orderNoCntOf(etext(kids[i]))>=2){var r=oneEachOrderChild(kids[i]);if(r&&r.length>=2)return r;}
+  }
+  return null;
+}
+function splitOrderText(t){
+  var s=(t||''),re=/주문\s*번호/g,m,idx=[];
+  while((m=re.exec(s))&&idx.length<60)idx.push(m.index);
+  if(idx.length<2)return [];
+  var out=[];
+  for(var i=0;i<idx.length;i++){
+    var end=(i+1<idx.length)?idx[i+1]:s.length;
+    var seg=cl(s.slice(idx[i],end));
+    if(seg.length>=8)out.push(seg);
+  }
+  return out.length>=2?out:[];
+}
+function metaFromText(rt){
+  return rt.split('\n').map(cl).filter(function(x){
+    var sw=(x.replace(/\s+/g,'').match(allStatusRe)||[]);
+    if(sw.length>=2)return false;
+    if(uiTextRe.test(x))return false;
+    if(/전체|조회|필터|상태별/.test(x)&&sw.length)return false;
+    return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||stRe.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
+  }).slice(0,10).join(' | ');
+}
+function pickNameImg(e){
+  var img=null,ims=e.querySelectorAll('img');
+  for(var k=0;k<ims.length;k++){var sr=goodSrc(ims[k]);
+    if(sr&&(ims[k].naturalWidth||2)!==1){img=ims[k];break;}}
+  var alt=img?cl(img.alt||img.title||''):'';
+  var isrc=img?goodSrc(img):'';
+  if(!isrc){var gbs=e.querySelectorAll('[style]');for(var gk=0;gk<gbs.length&&gk<40;gk++){var gu=cssUrl(gbs[gk]);if(okImg(gu)){isrc=gu;break;}}}
+  var ne=e.querySelector('[class*="prd_name"],[class*="prdName"],[class*="goods_name"],[class*="goodsName"],[class*="item_name"],[class*="prd_tit"],[class*="prd_nm"],[class*="goods_tit"],[class*="item_tit"],[class*="product_name"],a[title]');
+  var nm=(ne?cl(ne.getAttribute('title')||ne.innerText||ne.textContent||''):'')||alt;
+  if(nm&&uiTextRe.test(cl(nm)))nm='';
+  if(nm===''&&alt&&!uiTextRe.test(cl(alt)))nm=cl(alt);
+  return {img:img,isrc:isrc,nm:nm};
+}
+function cardFromEl(e){
+  var rt=etext(e),pn=pickNameImg(e);
+  return {name:pn.nm,img:pn.isrc,link:prodLink(e),meta:metaFromText(rt),text:rt.slice(0,2400),hi:!!pn.img,el:e,raw:rt};
+}
 var docImgs=[];
 var dimgs=document.querySelectorAll('img');
 for(var di=0;di<dimgs.length&&di<300;di++){var ds=goodSrc(dimgs[di]);if(okImg(ds))docImgs.push({src:ds,alt:cl(dimgs[di].alt||dimgs[di].title||'')});}
@@ -596,11 +651,14 @@ function stateLiText(card,label){
   return '';
 }
 var sCards=[],sSeen={};
+// v1.30: 팝업/레이어 안의 복제 카드는 주문이 아니고, 주문상태가 주문 상태로 읽히지 않는 li.frmSel도 건너뛴다
+var knownStatusRe=/주문\s*완료|결제\s*완료|상품\s*준비|상품\s*이동|인도장\s*도착|인도\s*준비|인도\s*완료|수령\s*완료|교환\s*완료|상품\s*미인도|미인도\s*반입|미인도|미수령|취소\s*접수|취소\s*처리|취소\s*완료|주문\s*취소|구매\s*취소|결제\s*실패|운송\s*중|배송\s*중|출국\s*완료|수령\s*대기|수령\s*예정/;
 var slis=document.querySelectorAll('li.frmSel');
 for(var s=0;s<slis.length&&sCards.length<120;s++){
   var li=slis[s];
   if(li.querySelector('li.frmSel'))continue;
   if(!li.querySelector('.stateList'))continue;
+  if(li.closest&&li.closest('.layerpop,[class*="layerpop"],[role="dialog"]'))continue;
   var nmEl=li.querySelector('strong.name')||li.querySelector('[class*="prod_name"],[class*="prd_name"],[class*="goods_name"]');
   var name=nmEl?stxt(nmEl):'';
   if(!name){var an=li.querySelector('a[title]');name=an?cl(an.getAttribute('title')||''):'';}
@@ -630,6 +688,7 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   }
   var status=stateVal(li,'주문상태');
   if(!status){var stateEl=li.querySelector('.stateList .state');status=stateEl?stxt(stateEl):'';}
+  if(!status||!knownStatusRe.test(status.replace(/\s+/g,'')))continue;
   var usdEl=li.querySelector('.priceArea em.dollar,em.dollar');
   var krwEl=li.querySelector('.priceArea em.won,em.won');
   var usd=usdEl?stxt(usdEl):'';
@@ -664,13 +723,13 @@ for(var s=0;s<slis.length&&sCards.length<120;s++){
   sCards.push({name:name,img:isrc,link:prodLink(li),meta:mp.join(' | '),text:ptext.slice(0,1200),hi:!!isrc,
     structured:{voucher:voucher,branch:branch,depDate:depDate,depTime:depTime,flight:flight,status:status,usd:usd,krw:krw,date:pd}});
 }
-var cards=[],seen={};
-if(sCards.length>0){cards=sCards;}
+var cards=[],seen={},domHint='';
+if(sCards.length>0){cards=sCards;domHint='li.frmSel×'+sCards.length;}
 else{
 var all=document.querySelectorAll('li,article,tr,div,section');
 for(var i=0;i<all.length&&cards.length<300;i++){
   var e=all[i];if(chr(e))continue;var t=cl(etext(e));
-  if(t.length<12||t.length>3000||junk(t))continue;
+  if(t.length<12||t.length>8000||junk(t))continue;
   var hasPrice=pr.test(t),hasMeta=mr.test(t);
   if(!hasPrice&&!hasMeta)continue;
   var img=null,ims=e.querySelectorAll('img');
@@ -700,18 +759,65 @@ for(var i=0;i<all.length&&cards.length<300;i++){
       if(/전체|조회|필터|상태별/.test(x)&&sw.length)return false;
       return mr.test(x)||/20\d{2}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}/.test(x)||stRe.test(x)||/\b[A-Z]{2}\d{3,4}\b/.test(x);
     }).slice(0,10);if(ml.length){meta=ml.join(' | ');break;}}p=p.parentElement;}
-  cards.push({name:nm,img:isrc,link:prodLink(e),meta:meta,text:rt.slice(0,2400),hi:!!img});
+  cards.push({name:nm,img:isrc,link:prodLink(e),meta:meta,text:rt.slice(0,2400),hi:!!img,el:e,raw:rt});
 }
 cards=cards.filter(function(c,i){for(var j=0;j<cards.length;j++){var o=cards[j];
-  if(i!==j&&o.text.length<c.text.length&&c.text.indexOf(o.text.slice(0,100))>=0&&(o.hi||(o.name&&o.name.length>=4)))return false;}return true;}).slice(0,60);
+  if(i!==j&&o.text.length<c.text.length&&c.text.indexOf(o.text.slice(0,100))>=0&&(o.hi||(o.name&&o.name.length>=4)))return false;}return true;});
+// v1.30: 카드 1개(래퍼) 안에 주문번호가 2개 이상이면 주문번호 1개씩인 요소로 내려가 쪼개고,
+// 요소로 안 되면 주문번호 경계로 텍스트를 나눈다. (롯데 onlineOrder 총 4건 → 카드 4장)
+var expanded=[],splitRoot=null;
+for(var ci=0;ci<cards.length;ci++){
+  var cc=cards[ci],fullTxt=cc.raw||cc.text||'';
+  if(cc.el&&orderNoCntOf(fullTxt)>=2){
+    var parts=oneEachOrderChild(cc.el);
+    if(parts&&parts.length>=2){
+      if(!splitRoot)splitRoot=cc.el;
+      for(var pi=0;pi<parts.length&&expanded.length<60;pi++)expanded.push(cardFromEl(parts[pi]));
+      continue;
+    }
+    var segs=splitOrderText(fullTxt);
+    if(segs.length>=2){
+      if(!splitRoot)splitRoot=cc.el;
+      for(var si=0;si<segs.length&&expanded.length<60;si++){
+        var sg=segs[si];
+        expanded.push({name:'',img:'',link:'',meta:metaFromText(sg),text:sg.slice(0,2400),hi:false});
+      }
+      continue;
+    }
+  }
+  expanded.push(cc);
+}
+// 쪼갠 카드와 원래 안쪽 카드가 같은 주문이면 한 번만 남긴다 (래퍼를 먼저 쪼갠 카드의 자체 메타를 살림)
+var uniq=[],uSeen={};
+for(var ei=0;ei<expanded.length;ei++){
+  var ek=(expanded[ei].text||'').replace(/\s+/g,' ').trim();
+  if(uSeen[ek])continue;uSeen[ek]=1;uniq.push(expanded[ei]);
+}
+cards=uniq.slice(0,60);
+if(splitRoot)domHint=chainDesc(splitRoot)+' children['+kidsPattern(splitRoot)+']';
+else if(cards.length>0){
+  var multi=null;
+  for(var mi=0;mi<cards.length;mi++){if(orderNoCntOf(cards[mi].raw||cards[mi].text||'')>=2){multi=cards[mi];break;}}
+  var hintEl=multi?multi.el:(cards[0].el||null);
+  if(hintEl)domHint=chainDesc(hintEl)+(multi?(' children['+kidsPattern(hintEl)+']'):'');
+}
+for(var zi=0;zi<cards.length;zi++){delete cards[zi].el;delete cards[zi].raw;}
 }
 var me=document.querySelector('main,#container,#content,.container,.content')||document.body;
 var full=me?(me.innerText||''):'';
 var hidden=document.body?(document.body.textContent||''):'';
 var combined=full;
 if(hidden.length>full.length+200)combined=full+'\n'+hidden.slice(0,60000);
+// v1.30: 화면이 말하는 총 N건(totalCount)과 주문번호 개수(orderNoCnt), 쪼갠 컨테이너의 태그/클래스(domHint)
+var rawBody=(document.body?(document.body.innerText||document.body.textContent||''):'');
+var bodyOne=rawBody.replace(/\s+/g,' ');
+var tm=bodyOne.match(/총\s*(\d+)\s*건/);
+if(!tm)tm=bodyOne.match(/(\d+)\s*건\s*(?:주문일순|주문내역|주문보기|주문)/);
+var totalCount=tm?parseInt(tm[1],10):-1;
+var orderNoCnt=orderNoCntOf(rawBody);
 return JSON.stringify({url:location.href,title:document.title||'',cardCount:cards.length,
-  textLen:combined.length,busy:!!document.querySelector('[aria-busy="true"],[class*="loading"]:not([style*="display: none"]),[class*="spinner"]'),
+  textLen:combined.length,totalCount:totalCount,orderNoCnt:orderNoCnt,domHint:domHint,
+  busy:!!document.querySelector('[aria-busy="true"],[class*="loading"]:not([style*="display: none"]),[class*="spinner"]'),
   sample:combined.replace(/\s+/g,' ').slice(0,220),cards:cards,text:combined.slice(0,60000)});
 }catch(e){return JSON.stringify({url:location.href,title:'',cardCount:0,textLen:0,busy:false,sample:'',cards:[],text:''});}})()"""
 
@@ -726,6 +832,47 @@ var busy=!!document.querySelector('[aria-busy="true"],.loading:not([style*="disp
 if(/불러오는\s*중|로딩\s*중/.test(t.slice(0,3000)))busy=true;
 return JSON.stringify({sig:t.length+'|'+t.slice(0,80)+'|'+t.slice(-80),len:t.length,busy:busy,url:location.href});
 }catch(e){return JSON.stringify({sig:'',len:0,busy:false,url:location.href});}})()"""
+
+    /**
+     * 카드 텍스트 하나에 '주문번호'가 2번 이상 들어 있으면 주문번호 경계마다 잘라 주문별 텍스트로 나눈다.
+     * (v1.30: 롯데 onlineOrder 처럼 4건이 한 래퍼 카드로 들어와도 주문별로 파싱되게 한다)
+     * 주문번호가 1개 이하면 원문 그대로 1개를 돌려준다.
+     */
+    fun splitMultiOrderText(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val starts = Regex("주문\\s*번호").findAll(text).map { it.range.first }.toList()
+        if (starts.size < 2) return listOf(text)
+        val out = mutableListOf<String>()
+        for (i in starts.indices) {
+            val end = if (i + 1 < starts.size) starts[i + 1] else text.length
+            val seg = text.substring(starts[i], end).trim()
+            if (seg.length >= 8) out.add(seg)
+        }
+        return if (out.size >= 2) out else listOf(text)
+    }
+
+    /** mergeCollected 와 같은 기준(쓰레기·유효 주문)을 통과해 실제로 담기는 건수. */
+    fun validCount(items: List<Purchase>): Int =
+        items.count { !ImportParser.isJunkItem(it) && ImportParser.isValidOrder(it) }
+
+    /**
+     * 수집 결과 분류: 하나라도 담겼으면 ok, 방문한 모든 주문내역이 '총 0건' 명시면 zero, 아니면 empty.
+     * (v1.30: 탭/URL별 건수는 유효 건수로 세므로 '1건'이라 적힌 화면이 empty 로 떨어지는 모순을 막는다)
+     */
+    fun finalResult(collectedCount: Int, pagesVisited: Int, pagesZero: Int): String = when {
+        collectedCount > 0 -> "ok"
+        pagesVisited > 0 && pagesZero == pagesVisited -> "zero"
+        else -> "empty"
+    }
+
+    fun resultLabel(result: String, added: Int, updated: Int): String = when (result) {
+        "ok" -> "성공 (새 $added · 갱신 $updated)"
+        "empty" -> "주문 0건 또는 인식 실패"
+        "zero" -> "주문 0건 (실제 0건·정상)"
+        "expired" -> "로그인 만료 (재로그인 필요)"
+        "timeout" -> "시간초과"
+        else -> result
+    }
 
     fun mergeCollected(collected: MutableList<Purchase>, items: List<Purchase>) {
         for (it in items) {

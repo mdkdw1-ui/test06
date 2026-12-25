@@ -658,7 +658,7 @@ class StoreLoginActivity : AppCompatActivity() {
         AutoSync.saveDiag(this, "[" + storeName + "] " + diagText)
         if (collectedItems.isEmpty()) {
             // v1.29: 방문한 모든 주문내역이 '총 0건'을 명시하면 인식 실패가 아니라 실제 0건(정상)
-            if (pagesVisited > 0 && pagesZero == pagesVisited) {
+            if (OrderTabs.finalResult(0, pagesVisited, pagesZero) == "zero") {
                 setGuide("실제 주문이 0건입니다(정상). " + tabCountText() +
                     " · 주문이 생기면 다시 자동으로 확인합니다.")
                 return
@@ -765,13 +765,23 @@ class StoreLoginActivity : AppCompatActivity() {
             if (cards != null) {
                 for (i in 0 until cards.length()) {
                     val c = cards.optJSONObject(i) ?: continue
-                    sb.append("===ITEM===\n")
-                    val nm = c.optString("name")
-                    val im = c.optString("img")
-                    if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
-                    c.optString("meta").takeIf { it.isNotBlank() }?.let { sb.append("ORDERMETA: ").append(it).append("\n") }
-                    if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
-                    sb.append(c.optString("text")).append("\n")
+                    val cardText = c.optString("text")
+                    // v1.30: 카드 하나에 주문번호가 여러 개면 주문번호 경계로 나눠 각각 파싱한다
+                    // (분할 조각에는 래퍼의 NAMEHINT/ORDERMETA/IMG를 물려주지 않는다 — 다른 주문 정보가 섞임)
+                    val parts = OrderTabs.splitMultiOrderText(cardText)
+                    if (parts.size > 1) {
+                        for (part in parts) {
+                            sb.append("===ITEM===\n").append(part).append("\n")
+                        }
+                    } else {
+                        sb.append("===ITEM===\n")
+                        val nm = c.optString("name")
+                        val im = c.optString("img")
+                        if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
+                        c.optString("meta").takeIf { it.isNotBlank() }?.let { sb.append("ORDERMETA: ").append(it).append("\n") }
+                        if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
+                        sb.append(cardText).append("\n")
+                    }
                 }
             }
             sb.append("===FULL===\n").append(fullText)
@@ -788,13 +798,18 @@ class StoreLoginActivity : AppCompatActivity() {
                     if (it.location.isBlank()) it.location = if (chHint == "오프라인 입국장") "입국장" else chHint
                 }
             }
-            if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
+            if (currentTab.isNotBlank()) tabCounts[currentTab] = OrderTabs.validCount(items)
             val zeroHint = OrderTabs.isExplicitZeroOrders(fullText)
+            // v1.30: 화면이 말하는 총 N건보다 적게 파싱되면 주문번호 개수와 컨테이너 태그/클래스 1줄을 진단에 남긴다 (내용은 안 남김)
+            val totalCount = json.optInt("totalCount", -1)
+            val underNote = if (totalCount > 0 && items.size < totalCount)
+                "·총" + totalCount + "건중" + items.size + "건·주문번호" + json.optInt("orderNoCnt", 0) +
+                    "개·DOM " + json.optString("domHint").take(140) else ""
             diag.add((if (currentTab.isBlank()) "단일화면" else currentTab) +
                 " 카드" + json.optInt("cardCount") + "·파싱" + items.size +
                 "건·글자" + json.optInt("textLen") + "·" +
                 json.optString("url").substringAfter("://").take(60) +
-                (if (zeroHint && items.isEmpty()) "·총0건명시" else "") +
+                (if (zeroHint && items.isEmpty()) "·총0건명시" else "") + underNote +
                 "·\"" + json.optString("sample").take(60) + "\"")
             OrderTabs.mergeCollected(collectedItems, items)
             pagesVisited++

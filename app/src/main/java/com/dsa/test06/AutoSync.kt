@@ -193,14 +193,7 @@ object AutoSync {
             val startUrl = getStartUrl(app, profile.id, store, defaultOrderUrls[store] ?: homeUrl)
             syncOne(app, profile, store, startUrl) { result, a, u, note ->
                 added += a; updated += u
-                val label = when (result) {
-                    "ok" -> "성공 (새 $a · 갱신 $u)"
-                    "empty" -> "주문 0건 또는 인식 실패"
-                    "zero" -> "주문 0건 (실제 0건·정상)"
-                    "expired" -> "로그인 만료 (재로그인 필요)"
-                    "timeout" -> "시간초과"
-                    else -> result
-                }
+                val label = OrderTabs.resultLabel(result, a, u)
                 lines.add("${profile.name} · $store: $label" + if (note.isNotBlank()) "\n  $note" else "")
                 if (result == "expired") expired.add("${profile.name} $store")
                 next()
@@ -352,7 +345,8 @@ object AutoSync {
                 val shownUrl = if (lastOrderUrl.isNotBlank() &&
                     (lastSeenUrl.isBlank() || !OrderTabs.isOrderPageUrl(store, lastSeenUrl))) lastOrderUrl else lastSeenUrl
                 // v1.29: 방문한 모든 주문내역이 "총 0건"을 명시하면 인식 실패가 아니라 실제 0건(정상)
-                if (pagesVisited > 0 && pagesZero == pagesVisited) {
+                val res = OrderTabs.finalResult(0, pagesVisited, pagesZero)
+                if (res == "zero") {
                     finish("zero", note = tabCountText() + " · 실제 0건(정상) 확인 URL: ${shownUrl.take(70)}" +
                         if (diagText.isNotBlank()) "\n  진단: $diagText" else "")
                     return
@@ -380,7 +374,7 @@ object AutoSync {
                         if (currentTab.isBlank()) { tabQueue.clear(); finishCollect() } else nextTabFn()
                         return@readPage
                     }
-                    if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
+                    if (currentTab.isNotBlank()) tabCounts[currentTab] = OrderTabs.validCount(items)
                     OrderTabs.mergeCollected(collectedItems, items)
                     pagesVisited++
                     if (items.isEmpty() && zeroHint) pagesZero++
@@ -607,7 +601,7 @@ object AutoSync {
                                                                         if (escapedRecoveredGen != gen) recoverToSpec(gen) else nextPageFn()
                                                                         return@readPage
                                                                     }
-                                                                    if (currentTab.isNotBlank()) tabCounts[currentTab] = items.size
+                                                                    if (currentTab.isNotBlank()) tabCounts[currentTab] = OrderTabs.validCount(items)
                                                                     OrderTabs.mergeCollected(collectedItems, items)
                                                                     pagesVisited++
                                                                     if (items.isEmpty() && zeroHint) pagesZero++
@@ -918,15 +912,25 @@ object AutoSync {
             json.optJSONArray("cards")?.let { cards ->
                 for (i in 0 until cards.length()) {
                     val c = cards.optJSONObject(i) ?: continue
-                    sb.append("===ITEM===\n")
-                    val nm = c.optString("name")
-                    val im = c.optString("img")
-                    if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
-                    c.optString("meta").takeIf { it.isNotBlank() }?.let { sb.append("ORDERMETA: ").append(it).append("\n") }
-                    if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
-                    val lnk = c.optString("link")
-                    if (lnk.isNotBlank()) sb.append("LINK: ").append(lnk).append("\n")
-                    sb.append(c.optString("text")).append("\n")
+                    val cardText = c.optString("text")
+                    // v1.30: 카드 하나에 주문번호가 여러 개면 주문번호 경계로 나눠 각각 파싱한다
+                    // (분할 조각에는 래퍼의 NAMEHINT/ORDERMETA/IMG를 물려주지 않는다 — 다른 주문 정보가 섞임)
+                    val parts = OrderTabs.splitMultiOrderText(cardText)
+                    if (parts.size > 1) {
+                        for (part in parts) {
+                            sb.append("===ITEM===\n").append(part).append("\n")
+                        }
+                    } else {
+                        sb.append("===ITEM===\n")
+                        val nm = c.optString("name")
+                        val im = c.optString("img")
+                        if (nm.isNotBlank()) sb.append("NAMEHINT: ").append(nm).append("\n")
+                        c.optString("meta").takeIf { it.isNotBlank() }?.let { sb.append("ORDERMETA: ").append(it).append("\n") }
+                        if (im.isNotBlank()) sb.append("IMG: ").append(im).append("\n")
+                        val lnk = c.optString("link")
+                        if (lnk.isNotBlank()) sb.append("LINK: ").append(lnk).append("\n")
+                        sb.append(cardText).append("\n")
+                    }
                 }
             }
             sb.append("===FULL===\n").append(json.optString("text"))
@@ -941,10 +945,15 @@ object AutoSync {
             }
             val pageUrl = json.optString("url").substringAfter("://").take(60)
             val zeroHint = OrderTabs.isExplicitZeroOrders(json.optString("text"))
+            // v1.30: 화면이 말하는 총 N건보다 적게 파싱되면 주문번호 개수와 컨테이너 태그/클래스 1줄을 진단에 남긴다 (내용은 안 남김)
+            val totalCount = json.optInt("totalCount", -1)
+            val underNote = if (totalCount > 0 && items.size < totalCount)
+                "·총" + totalCount + "건중" + items.size + "건·주문번호" + json.optInt("orderNoCnt", 0) +
+                    "개·DOM " + json.optString("domHint").take(140) else ""
             val pageDiag = (if (tab.isBlank()) "단일화면" else tab) +
                 " 카드" + json.optInt("cardCount") + "·파싱" + items.size +
                 "건·글자" + json.optInt("textLen") + "·" + pageUrl +
-                (if (zeroHint && items.isEmpty()) "·총0건명시" else "") +
+                (if (zeroHint && items.isEmpty()) "·총0건명시" else "") + underNote +
                 "·\"" + json.optString("sample").take(60) + "\""
             done(items, pageDiag, false, zeroHint)
         }

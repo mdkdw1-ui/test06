@@ -1,6 +1,7 @@
 package com.dsa.test06
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -449,5 +450,126 @@ class OrderTabsTest {
         }
         // 다른 경로로 가는 a[href] 링크는 누르지 않고 건너뛴다
         assertTrue(js.contains("h.indexOf('javascript:')!==0)return true"))
+    }
+
+    // ---- v1.30: 롯데 총 4건 래퍼 카드 → 주문번호 단위 4건 분리 · 요약 상태 모순 수정 · 신세계 12건 유지 ----
+
+    private val lotteOnlineHtmlSample = """
+<div class="order_list">
+  <div class="order_tab">주문내역 이전 검색 장바구니 4 인터넷면세점 롯데면세점(지점) 6개월 / 전체 총 4건</div>
+  <div class="order_box">
+    <span class="order_num">주문번호 2609650000000001</span>
+    <span class="order_date">주문일 2026.12.20</span>
+    <strong class="prd_name">설화수 윤조에센스 120ml</strong>
+    <span class="price">${'$'} 120.00</span><span class="krw">160,000원</span>
+    <span class="state">결제완료</span>
+  </div>
+  <div class="order_box">
+    <span class="order_num">주문번호 2609650000000002</span>
+    <span class="order_date">주문일 2026.12.19</span>
+    <strong class="prd_name">조말론 우드 세이지 앤 씨 솔트 코롱 100ml</strong>
+    <span class="price">${'$'} 95.50</span><span class="krw">128,000원</span>
+    <span class="state">결제완료</span>
+  </div>
+  <div class="order_box">
+    <span class="order_num">주문번호 2609650000000003</span>
+    <span class="order_date">주문일 2026.12.18</span>
+    <strong class="prd_name">에스티로더 갈색병 세럼 50ml</strong>
+    <span class="price">${'$'} 88.00</span><span class="krw">118,000원</span>
+    <span class="state">결제완료</span>
+  </div>
+  <div class="order_box">
+    <span class="order_num">주문번호 2609650000000004</span>
+    <span class="order_date">주문일 2026.12.17</span>
+    <strong class="prd_name">락토핏 생유산균 골드 100포</strong>
+    <span class="price">${'$'} 21.40</span><span class="krw">28,900원</span>
+    <span class="state">결제완료</span>
+  </div>
+</div>
+""".trimIndent()
+
+    private fun htmlToVisibleText(html: String): String =
+        html.replace(Regex("<[^>]+>"), "\n").lines().map { it.trim() }.filter { it.isNotBlank() }.joinToString("\n")
+
+    @Test
+    fun readPageJsSplitsMultiOrderWrapperAndLeavesDomDiagnostics() {
+        val js = OrderTabs.readPageJs()
+        // 한 래퍼(카드1) 안에 주문번호가 여러 개면 주문번호 1개씩인 자식 요소로 내려가 쪼개고,
+        // 요소로 안 되면 주문번호 경계로 텍스트를 나눈다.
+        listOf("orderNoCntOf", "oneEachOrderChild", "splitOrderText", "metaFromText", "cardFromEl",
+            "orderNoCnt", "totalCount", "domHint", "children[", "uSeen").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+        // 신세계 비주문 카드/팝업 복제 카드 정리 가드
+        listOf("knownStatusRe", "layerpop").forEach {
+            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
+        }
+    }
+
+    @Test
+    fun lotteWrapperWithFourOrderNumbersIsSplitAndParsedAsFourOrders() {
+        val visible = htmlToVisibleText(lotteOnlineHtmlSample)
+        val parts = OrderTabs.splitMultiOrderText(visible)
+        assertEquals(4, parts.size)
+        parts.forEach { part ->
+            assertEquals(1, Regex("주문\\s*번호").findAll(part).count())
+        }
+        // 앱 readPage 와 같은 방식으로 ===ITEM=== 블록을 만들어 파싱한다
+        val payload = parts.joinToString("") { "===ITEM===\n$it\n" } + "===FULL===\n" + visible
+        val items = ImportParser.parse(payload, "롯데면세점", channelHint = "온라인", forceChannel = true)
+        assertEquals(4, items.size)
+        assertEquals(4, OrderTabs.validCount(items))
+        assertEquals(
+            setOf("2609650000000001", "2609650000000002", "2609650000000003", "2609650000000004"),
+            items.map { it.orderNo }.toSet()
+        )
+        assertEquals(setOf("설화수 윤조에센스 120ml", "조말론 우드 세이지 앤 씨 솔트 코롱 100ml",
+            "에스티로더 갈색병 세럼 50ml", "락토핏 생유산균 골드 100포"), items.map { it.name }.toSet())
+        items.forEach { p ->
+            assertEquals("롯데면세점", p.store)
+            assertEquals("온라인", p.channel)
+            assertEquals("결제완료", p.status)
+        }
+        assertEquals(120.0, items.first { it.orderNo == "2609650000000001" }.priceUsd, 0.001)
+    }
+
+    @Test
+    fun splitMultiOrderTextLeavesSingleOrderTextUntouched() {
+        val single = "주문번호 2609650000000001\n주문일 2026.12.20\n윤조에센스 120ml\n${'$'} 120.00\n결제완료"
+        assertEquals(listOf(single), OrderTabs.splitMultiOrderText(single))
+        assertEquals(emptyList<String>(), OrderTabs.splitMultiOrderText(""))
+    }
+
+    @Test
+    fun lotteOnlineOneOfflineZeroIsSuccessNotZeroOrFailure() {
+        // onlineOrder 1건(유효) + offlineOrder 0건(총 0건 명시) → 결과는 성공이어야 한다
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(
+            Purchase(name = "설화수 윤조에센스 120ml", priceUsd = 120.0, channel = "온라인",
+                orderNo = "2609650000000001", status = "결제완료")
+        ))
+        assertEquals(1, collected.size)
+        val res = OrderTabs.finalResult(collected.size, pagesVisited = 2, pagesZero = 1)
+        assertEquals("ok", res)
+        val label = OrderTabs.resultLabel(res, added = 1, updated = 0)
+        assertEquals("성공 (새 1 · 갱신 0)", label)
+        assertFalse(label.contains("주문 0건 또는 인식 실패"))
+        // 두 페이지 모두 실제 0건이면 zero, 하나라도 0건 명시가 아니면 empty
+        assertEquals("zero", OrderTabs.finalResult(0, 2, 2))
+        assertEquals("empty", OrderTabs.finalResult(0, 2, 1))
+        assertEquals("empty", OrderTabs.finalResult(0, 0, 0))
+    }
+
+    @Test
+    fun validCountMatchesWhatMergeCollectedAcceptsSoSummaryCannotShowOneGetsZero() {
+        // 이름만 있고 가격·교환권이 없는 항목은 mergeCollected 가 버리므로 건수에도 세지 않는다
+        val invalid = Purchase(name = "이름만있는항목", channel = "온라인", orderNo = "2609650000000009")
+        val valid = Purchase(name = "설화수 윤조에센스 120ml", priceUsd = 120.0, channel = "온라인",
+            orderNo = "2609650000000001")
+        assertEquals(1, OrderTabs.validCount(listOf(invalid, valid)))
+        val collected = mutableListOf<Purchase>()
+        OrderTabs.mergeCollected(collected, listOf(invalid, valid))
+        assertEquals(OrderTabs.validCount(listOf(invalid, valid)), collected.size)
+        assertTrue(OrderTabs.validCount(listOf(invalid)) == 0 && collected.isNotEmpty())
     }
 }
