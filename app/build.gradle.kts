@@ -20,8 +20,8 @@ defaultConfig {
 applicationId = "com.dsa.test06"
 minSdk = 26
 targetSdk = 35
-versionCode = 137
-versionName = "1.37"
+versionCode = 138
+versionName = "1.38"
 ndk { abiFilters += "arm64-v8a" }
 }
 
@@ -63,10 +63,23 @@ kotlinOptions {
 jvmTarget = "17"
 }
 
+testOptions {
+// v1.38: org.json 등 안드로이드 스텁 클래스가 기본값을 반환하도록 (JVM 단위테스트용)
+unitTests.isReturnDefaultValues = true
+}
+
 // 단위 테스트 JVM이 스레드/메모리를 과하게 잡지 않도록 제한 (저사양/제한 환경에서도 안정적으로 실행)
 tasks.withType<Test>().configureEach {
 maxHeapSize = "512m"
 jvmArgs("-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2", "-XX:CICompilerCount=2", "-Xss512k")
+}
+}
+
+// v1.38: CI가 워크플로우 파일을 바꾸지 않아도 단위 테스트가 빌드와 함께 검증되도록
+// assembleDebug 실행 시 testDebugUnitTest를 먼저 실행합니다. (test05와 동일한 방식)
+tasks.configureEach {
+if (name == "assembleDebug") {
+dependsOn("testDebugUnitTest")
 }
 }
 
@@ -80,4 +93,5 @@ implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 implementation("com.google.mlkit:text-recognition-korean:16.0.1")
 implementation("androidx.work:work-runtime-ktx:2.9.0")
 testImplementation("junit:junit:4.13.2")
+testImplementation("org.json:json:20240303")
 }

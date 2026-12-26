@@ -315,8 +315,9 @@ class FlightAssistTest {
         assertFalse(memoryKt.contains("https://"))
 
         val build = repoFile("app/build.gradle.kts").readText()
-        assertTrue(build.contains("versionCode = 137"))
-        assertTrue(build.contains("versionName = \"1.37\""))
+        // v1.38: 버전은 0.01씩 올라간다 (v1.37 가드 → 최신 버전 기준으로 갱신)
+        assertTrue(build.contains("versionCode = 138"))
+        assertTrue(build.contains("versionName = \"1.38\""))
 
         // 편명 기억은 백업에서 제외 (클라우드·기기 이전 모두)
         val backup = repoFile("app/src/main/res/xml/backup_rules.xml").readText()

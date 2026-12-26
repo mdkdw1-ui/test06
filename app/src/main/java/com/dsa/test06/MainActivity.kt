@@ -38,8 +38,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.LocalTime
@@ -154,6 +152,8 @@ class MainActivity : AppCompatActivity() {
             buildPersonChips()
             refresh()
         }
+        // v1.38: "알 수 없는 앱 설치" 설정에서 돌아오면 대기 중인 업데이트 APK 설치 화면을 이어서 연다
+        UpdateChecker.onReturnToApp(this)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -1499,39 +1499,8 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** v1.38: GitHub Releases 확인 → APK 다운로드(진행률) → 설치 화면 실행 (UpdateChecker에 위임). */
     private fun checkUpdate() {
-        toast("업데이트 확인 중...")
-        Thread {
-            var remote: String? = null
-            try {
-                val url = URL("https://raw.githubusercontent.com/mdkdw1-ui/test06/main/app/build.gradle.kts")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                remote = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
-            } catch (e: Exception) {
-                // 실패 처리
-            }
-            val current = try {
-                packageManager.getPackageInfo(packageName, 0).versionName
-            } catch (e: Exception) {
-                "?"
-            }
-            runOnUiThread {
-                when {
-                    remote == null ->
-                        toast("업데이트 확인 실패 (네트워크 오류)")
-                    remote == current ->
-                        AlertDialog.Builder(this).setTitle("업데이트")
-                            .setMessage("최신 버전입니다. (v" + current + ")")
-                            .setPositiveButton("확인", null).show()
-                    else ->
-                        AlertDialog.Builder(this).setTitle("업데이트")
-                            .setMessage("새 버전 v" + remote + " 이 있습니다. (현재 v" + current + ")")
-                            .setPositiveButton("확인", null).show()
-                }
-            }
-        }.start()
+        UpdateChecker.check(this)
     }
 }

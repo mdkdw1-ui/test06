@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- v1.38: 인앱 업데이트 APK 다운로드 위치 (cacheDir/updates/) -->
+    <cache-path name="updates" path="updates/" />
+</paths>
