@@ -90,37 +90,40 @@ object UpdateChecker {
 
     private fun fetchOutcome(current: String): CheckOutcome {
         val api = httpGetText(UpdateLogic.RELEASES_API, accept = "application/vnd.github+json")
-        if (api.code == 200) {
-            val release = UpdateLogic.parseLatestRelease(api.body)
-                ?: return CheckOutcome.Failed("릴리스 정보를 해석하지 못했습니다")
-            if (UpdateLogic.compareVersions(release.version, current) <= 0) {
-                return CheckOutcome.UpToDate(current)
-            }
+        val release = if (api.code == 200) UpdateLogic.parseLatestRelease(api.body) else null
+        if (api.code == 200 && release == null) {
+            return CheckOutcome.Failed("릴리스 정보를 해석하지 못했습니다")
+        }
+        if (api.code != 200 && api.code != 404) {
+            return CheckOutcome.Failed("GitHub API 응답 HTTP ${api.code}")
+        }
+        // 최신 릴리스가 설치본보다 새 버전이면 그대로 업데이트 안내(APK asset이 없으면 브라우저 폴백)
+        if (release != null && UpdateLogic.compareVersions(release.version, current) > 0) {
             return CheckOutcome.Update(release)
         }
-        if (api.code == 404) {
-            // 아직 GitHub Release가 없는 저장소: 예전 방식(raw build.gradle.kts)으로 새 버전 여부만 판별
-            val raw = httpGetText(UpdateLogic.BUILD_GRADLE_RAW)
-            if (raw.code != 200) {
+        // 릴리스가 없거나(404) 최신 릴리스가 설치본보다 새롭지 않을 때는
+        // 저장소 main의 build.gradle.kts에 아직 릴리스되지 않은 새 버전이 있는지 확인한다.
+        val raw = try {
+            httpGetText(UpdateLogic.BUILD_GRADLE_RAW)
+        } catch (_: Exception) {
+            HttpText(0, "")
+        }
+        if (raw.code != 200) {
+            if (api.code == 404) {
                 return CheckOutcome.Failed("릴리스 없음 · 버전 파일 응답 HTTP ${raw.code}")
             }
-            val remote = UpdateLogic.parseVersionFromBuildGradle(raw.body)
-                ?: return CheckOutcome.Failed("버전 파일에서 versionName을 찾지 못했습니다")
-            if (UpdateLogic.compareVersions(remote, current) <= 0) {
-                return CheckOutcome.UpToDate(current)
-            }
-            // apkUrl 없음 → 브라우저 폴백 안내
-            return CheckOutcome.Update(
-                UpdateLogic.ReleaseInfo(
-                    version = remote,
-                    apkUrl = "",
-                    apkName = "",
-                    notes = "",
-                    pageUrl = UpdateLogic.RELEASES_PAGE
-                )
-            )
+            return CheckOutcome.UpToDate(current)
         }
-        return CheckOutcome.Failed("GitHub API 응답 HTTP ${api.code}")
+        val remote = UpdateLogic.parseVersionFromBuildGradle(raw.body)
+        val fallback = UpdateLogic.unreleasedUpdate(remote, current)
+        if (fallback != null) {
+            // 새 버전은 있으나 아직 GitHub Release APK가 없음 → 브라우저 릴리스 페이지 폴백 안내
+            return CheckOutcome.Update(fallback)
+        }
+        if (api.code == 404 && remote == null) {
+            return CheckOutcome.Failed("버전 파일에서 versionName을 찾지 못했습니다")
+        }
+        return CheckOutcome.UpToDate(current)
     }
 
     private fun httpGetText(urlStr: String, accept: String = "*/*"): HttpText {

@@ -204,6 +204,21 @@ class UpdateLogicTest {
         assertTrue(UpdateLogic.BUILD_GRADLE_RAW.contains("mdkdw1-ui/test06/main/app/build.gradle.kts"))
     }
 
+    // ───────────── 릴리스 전 새 버전(브라우저 폴백) ─────────────
+
+    @Test
+    fun unreleasedUpdateReturnsBrowserFallbackOnlyWhenBuildVersionIsNewer() {
+        val newer = UpdateLogic.unreleasedUpdate("1.39", "1.38")!!
+        assertEquals("1.39", newer.version)
+        assertFalse(newer.hasApk)
+        assertEquals(UpdateLogic.RELEASES_PAGE, UpdateLogic.browserFallbackUrl(newer))
+        assertNull(UpdateLogic.unreleasedUpdate("1.38", "1.38"))
+        assertNull(UpdateLogic.unreleasedUpdate("1.37", "1.38"))
+        assertNull(UpdateLogic.unreleasedUpdate(null, "1.38"))
+        assertNull(UpdateLogic.unreleasedUpdate("  ", "1.38"))
+        assertEquals("1.39", UpdateLogic.unreleasedUpdate("v1.39", "1.38")!!.version)
+    }
+
     // ───────────── 진행률·용량 표기 ─────────────
 
     @Test

@@ -147,6 +147,17 @@ object UpdateLogic {
         return if (isHttpsUrl(page)) page else RELEASES_PAGE
     }
 
+    /**
+     * GitHub Releases에는 아직 없지만 저장소 main의 `build.gradle.kts`에 더 새로운 `versionName`이 있을 때,
+     * 브라우저 폴백으로 안내할 릴리스 정보를 만든다. 새 버전이 아니거나 비어 있으면 null.
+     */
+    fun unreleasedUpdate(remoteBuildVersion: String?, current: String): ReleaseInfo? {
+        val v = remoteBuildVersion?.trim()?.removePrefix("v")?.removePrefix("V")?.trim().orEmpty()
+        if (v.isBlank()) return null
+        if (compareVersions(v, current) <= 0) return null
+        return ReleaseInfo(version = v, apkUrl = "", apkName = "", notes = "", pageUrl = RELEASES_PAGE)
+    }
+
     /** 다이얼로그에 넣을 릴리스 노트(너무 길면 자른다). */
     fun notesForDialog(notes: String, max: Int = MAX_NOTES_CHARS): String {
         val t = notes.trim()
