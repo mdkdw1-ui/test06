@@ -31,7 +31,9 @@ data class Purchase(
     // (예전 데이터에는 표시가 없어 false — 서버 동기화 결과가 무조건 이긴다)
     var manualStatus: Boolean = false,
     // 주문 페이지에서 뽑은 상품 상세 링크(있으면 og:image 썸네일 폴백에 사용)
-    var productUrl: String = ""
+    var productUrl: String = "",
+    // v1.37: 터미널/공항 메모 (예: "T2", "김포공항 T1"). 예전 데이터에는 없어서 기본값 "".
+    var terminal: String = ""
 ) {
     /** '미수령'·'수령대기'·'인도장 도착'처럼 아직 받지 않은 상태인지 먼저 걸러낸다. */
     fun isReceived(): Boolean {
@@ -92,6 +94,7 @@ data class Purchase(
         put("purchaseDate", purchaseDate); put("person", person)
         put("departureTime", departureTime); put("imageUrl", imageUrl)
         put("voucherNo", voucherNo); put("manualStatus", manualStatus); put("productUrl", productUrl)
+        put("terminal", terminal)
     }
 
     companion object {
@@ -106,7 +109,8 @@ data class Purchase(
             o.optString("location"), o.optString("status"), o.optString("memo"),
             o.optString("purchaseDate"), o.optString("person"),
             o.optString("departureTime"), o.optString("imageUrl"),
-            o.optString("voucherNo"), o.optBoolean("manualStatus", false), o.optString("productUrl")
+            o.optString("voucherNo"), o.optBoolean("manualStatus", false), o.optString("productUrl"),
+            o.optString("terminal")
         )
     }
 }

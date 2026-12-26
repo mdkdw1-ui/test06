@@ -283,6 +283,7 @@ object ImportParser {
                     e.manualStatus = e.manualStatus || p.manualStatus
                     e.flightNo = fill(e.flightNo, p.flightNo)
                     e.departureTime = fill(e.departureTime, p.departureTime)
+                    e.terminal = fill(e.terminal, p.terminal)
                     e.pickupDate = fill(e.pickupDate, p.pickupDate)
                     e.purchaseDate = fill(e.purchaseDate, p.purchaseDate)
                     if (e.priceUsd <= 0 && p.priceUsd > 0) { e.priceUsd = p.priceUsd; filled = true }
@@ -361,7 +362,7 @@ object ImportParser {
 
     fun parse(
         text: String, storeHint: String = "", channelHint: String = "",
-        forceChannel: Boolean = false
+        forceChannel: Boolean = false, today: LocalDate = LocalDate.now()
     ): List<Purchase> {
         val raw = normalizeReceiptText(text)
         val full = raw.substringAfter("===FULL===", raw)
@@ -370,17 +371,22 @@ object ImportParser {
         // 탭 기준으로 읽은 경우 전체 텍스트의 탭 라벨(온라인/오프라인 동시 표기)에
         // 끌려가지 않게 탭 구분을 강제한다
         val globalChannel = if (forceChannel) channelHint else detectChannel(full, channelHint)
+        // v1.37: 항공권·e티켓·예약 문자에 적힌 출국일·편명·출발시간·터미널도 함께 뽑는다
+        val flightInfo = FlightTextParser.extract(full, today)
         val ctx = Context(
             store = store,
             channel = globalChannel,
             // 전체 화면의 첫 주문번호를 모든 상품에 물려주면 주문이 섞이므로 물려주지 않는다
             orderNo = "",
-            pickupDate = labeledDate(full, PICKUP_DATE_LABELS) ?: "",
+            pickupDate = labeledDate(full, PICKUP_DATE_LABELS)
+                ?: flightInfo.date.takeIf { flightInfo.dateStrong && it.isNotBlank() } ?: "",
             purchaseDate = labeledDate(full, listOf("주문일", "주문일자", "구매일", "결제일")) ?: "",
-            flight = flightOf(full),
+            flight = flightOf(full).ifBlank { flightInfo.flight },
             location = "",
             departureTime = findDepartureTime(full),
-            forceChannel = forceChannel
+            terminal = flightInfo.terminalMemo(),
+            forceChannel = forceChannel,
+            today = today
         )
 
         if (raw.contains("===ITEM===")) {
@@ -408,7 +414,9 @@ object ImportParser {
         val pickupDate: String, val purchaseDate: String,
         val flight: String, val location: String,
         val departureTime: String = "",
-        val forceChannel: Boolean = false
+        val forceChannel: Boolean = false,
+        val terminal: String = "",
+        val today: LocalDate = LocalDate.now()
     )
 
     /** 카드 한 장(또는 주문 한 건) 블록에서 상세 정보를 뽑는다. */
@@ -430,6 +438,8 @@ object ImportParser {
         // 주문번호·출국일·인도장 같은 주문 공통 정보는 카드 바깥(부모 영역)에서 온
         // ORDERMETA에 있는 경우가 많아, 이 값들도 함께 본다.
         val metaBody = if (orderMeta.isBlank()) body else body + "\n" + orderMeta
+        // v1.37: 카드 안의 항공권/e티켓 정보(출국일·편명·출발시간·터미널) 보강
+        val flightInfo = FlightTextParser.extract(metaBody, ctx.today)
 
         val (saleUsd, listUsd) = usdPrices(body)
         val krw = krwPrice(body)
@@ -472,6 +482,7 @@ object ImportParser {
 
         val purchaseDate = labeledDate(metaBody, PURCHASE_DATE_LABELS) ?: ctx.purchaseDate
         val pickupDate = labeledDate(metaBody, PICKUP_DATE_LABELS)
+            ?: flightInfo.date.takeIf { flightInfo.dateStrong && it.isNotBlank() && it != purchaseDate }
             ?: firstDate(metaBody).takeIf { it.isNotBlank() && it != purchaseDate }
             ?: ctx.pickupDate
 
@@ -489,13 +500,14 @@ object ImportParser {
             priceKrw = krw,
             pickupDate = pickupDate,
             purchaseDate = purchaseDate,
-            flightNo = flightOf(metaBody).ifBlank { ctx.flight },
+            flightNo = flightOf(metaBody).ifBlank { flightInfo.flight }.ifBlank { ctx.flight },
             location = findLocation(metaBody).ifBlank { ctx.location },
             status = detectStatus(metaBody),
             departureTime = findDepartureTime(metaBody).ifBlank { ctx.departureTime },
             imageUrl = cleanImageUrl(hintImg, ctx.store),
             voucherNo = blockVoucher,
-            productUrl = cleanImageUrl(hintLink, ctx.store)
+            productUrl = cleanImageUrl(hintLink, ctx.store),
+            terminal = flightInfo.terminalMemo().ifBlank { ctx.terminal }
         )
     }
 
@@ -561,6 +573,7 @@ object ImportParser {
                 name = bracket.groupValues[2].trim()
             }
             val purchaseDate = labeledDate(windowText, PURCHASE_DATE_LABELS) ?: ctx.purchaseDate
+            val flightInfo = FlightTextParser.extract(windowText, ctx.today)
             items.add(Purchase(
                 id = UUID.randomUUID().toString(),
                 name = name,
@@ -574,14 +587,16 @@ object ImportParser {
                 listPriceUsd = listUsd,
                 priceKrw = krw,
                 pickupDate = labeledDate(windowText, PICKUP_DATE_LABELS)
+                    ?: flightInfo.date.takeIf { flightInfo.dateStrong && it.isNotBlank() && it != purchaseDate }
                     ?: firstDate(windowText).takeIf { it.isNotBlank() && it != purchaseDate }
                     ?: ctx.pickupDate,
                 purchaseDate = purchaseDate,
-                flightNo = flightOf(windowText).ifBlank { ctx.flight },
+                flightNo = flightOf(windowText).ifBlank { flightInfo.flight }.ifBlank { ctx.flight },
                 location = findLocation(windowText).ifBlank { ctx.location },
                 status = detectStatus(windowText),
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime },
-                voucherNo = findVoucherNo(windowText)
+                voucherNo = findVoucherNo(windowText),
+                terminal = flightInfo.terminalMemo().ifBlank { ctx.terminal }
             ))
             if (items.size >= 50) break
         }
@@ -602,7 +617,7 @@ object ImportParser {
                 store = ctx.store, channel = ctx.channel, orderNo = findOrderNo(text),
                 priceUsd = total, pickupDate = ctx.pickupDate,
                 purchaseDate = ctx.purchaseDate, flightNo = ctx.flight, location = ctx.location,
-                voucherNo = findVoucherNo(text)
+                voucherNo = findVoucherNo(text), departureTime = ctx.departureTime, terminal = ctx.terminal
             ))
         }
         return emptyList()
@@ -637,6 +652,7 @@ object ImportParser {
                 name = bracket.groupValues[2].trim()
             }
             val purchaseDate = labeledDate(windowText, PURCHASE_DATE_LABELS) ?: ctx.purchaseDate
+            val flightInfo = FlightTextParser.extract(windowText, ctx.today)
             items.add(Purchase(
                 id = UUID.randomUUID().toString(),
                 name = name, brand = brand,
@@ -646,14 +662,16 @@ object ImportParser {
                 orderNo = orderNo,
                 quantity = findQty(windowText),
                 pickupDate = labeledDate(windowText, PICKUP_DATE_LABELS)
+                    ?: flightInfo.date.takeIf { flightInfo.dateStrong && it.isNotBlank() && it != purchaseDate }
                     ?: firstDate(windowText).takeIf { it.isNotBlank() && it != purchaseDate }
                     ?: ctx.pickupDate,
                 purchaseDate = purchaseDate,
-                flightNo = flightOf(windowText).ifBlank { ctx.flight },
+                flightNo = flightOf(windowText).ifBlank { flightInfo.flight }.ifBlank { ctx.flight },
                 location = findLocation(windowText).ifBlank { ctx.location },
                 status = windowStatus,
                 departureTime = findDepartureTime(windowText).ifBlank { ctx.departureTime },
-                voucherNo = windowVoucher
+                voucherNo = windowVoucher,
+                terminal = flightInfo.terminalMemo().ifBlank { ctx.terminal }
             ))
             if (items.size >= 50) break
         }
@@ -756,6 +774,8 @@ object ImportParser {
     )
 
     private fun findDepartureTime(text: String): String {
+        // v1.37: 오전/오후·"10:15 출발"·"출발 10:15" 등 강화된 추출기 먼저
+        FlightTextParser.timeOf(text).takeIf { it.isNotBlank() }?.let { return it }
         timeRe.find(text)?.let {
             return it.groupValues[1].padStart(2, '0') + ":" + it.groupValues[2]
         }

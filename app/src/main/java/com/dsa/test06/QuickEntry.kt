@@ -169,6 +169,7 @@ object QuickEntry {
         val pickupDate: String = "",
         val departureTime: String = "",
         val flightNo: String = "",
+        val terminal: String = "",
         val quantity: Int = 1,
         val amount: Double = 0.0,
         val currency: String = CURRENCY_USD,
@@ -203,8 +204,9 @@ object QuickEntry {
         p.store = draft.store.trim()
         p.channel = draft.channel.trim()
         p.pickupDate = draft.pickupDate.trim()
-        p.departureTime = draft.departureTime.trim()
-        p.flightNo = draft.flightNo.trim().uppercase(Locale.ROOT)
+        p.departureTime = FlightMemory.normalizeTime(draft.departureTime).ifBlank { draft.departureTime.trim() }
+        p.flightNo = FlightLookup.normalizeFlight(draft.flightNo)
+        p.terminal = FlightTextParser.normalizeTerminalMemo(draft.terminal)
         p.quantity = draft.quantity.coerceAtLeast(1)
         val (usd, krw) = priceFor(draft.amount, draft.currency, rate)
         p.priceUsd = usd

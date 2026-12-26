@@ -5,6 +5,7 @@ import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -183,11 +184,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun parseReceiptText(text: String) {
         val items = ImportParser.parse(text, channelHint = "오프라인")
-        if (items.isEmpty()) {
-            AlertDialog.Builder(this).setTitle("영수증에서 찾지 못했습니다")
-                .setMessage("상품명과 금액이 보이게 다시 찍거나, 글자를 직접 붙여넣어 주세요.")
-                .setPositiveButton("확인", null).show()
-        } else showImportSelect(items)
+        if (items.isNotEmpty()) {
+            showImportSelect(items)
+            return
+        }
+        // v1.37: 영수증 상품이 없어도 항공권·e티켓·교환권·예약 문자에서 출국 정보를 읽었으면 수기 폼에 채워 제안한다
+        val info = FlightTextParser.extract(text, LocalDate.now())
+        if (info.date.isNotBlank() || info.flight.isNotBlank() || info.time.isNotBlank() || info.terminalMemo().isNotBlank()) {
+            toast("항공권 정보를 읽었습니다 — 출국 정보를 채워 드립니다")
+            showQuickEntry(null, prefill = info)
+            return
+        }
+        AlertDialog.Builder(this).setTitle("영수증에서 찾지 못했습니다")
+            .setMessage("상품명과 금액이 보이게 다시 찍거나, 글자를 직접 붙여넣어 주세요.")
+            .setPositiveButton("확인", null).show()
     }
 
     private fun showImportSelect(items: List<Purchase>) {
@@ -207,6 +217,7 @@ class MainActivity : AppCompatActivity() {
                 purchases.addAll(add)
                 saveAndRefresh()
                 add.forEach { prefetchThumb(it) }
+                add.forEach { rememberFlight(it) }
                 toast(add.size.toString() + "건 추가했습니다")
             }
             .setNegativeButton("취소", null).show()
@@ -498,6 +509,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** v1.37: 수기·OCR 저장 시 편명 → 출발시간·터미널을 로컬 기억에 남긴다 (외부 전송 없음). */
+    private fun rememberFlight(p: Purchase) {
+        if (p.flightNo.isBlank()) return
+        FlightMemoryPrefs.remember(this, p.flightNo, p.departureTime, p.terminal)
+    }
+
+    /** v1.37: 편명 조회 — 외부 API 키 없이 검색 결과를 기본 브라우저로 연다. */
+    private fun openFlightUrl(url: String) {
+        if (url.isBlank()) {
+            toast("편명을 먼저 입력해 주세요")
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            toast("브라우저를 열 수 없습니다")
+        }
+    }
+
     // ===================== 초간편 수기 입력 / 수정 =====================
 
     private fun makeQuickChip(text: String, checked: Boolean, onClick: () -> Unit): Chip =
@@ -516,7 +546,7 @@ class MainActivity : AppCompatActivity() {
      *  - 저장 & 하나 더: 사람·면세점·구분·출국 정보 유지, 상품명·교환권·금액만 비우고 수량 1
      *  - 기존 항목 수정도 같은 폼을 재사용한다.
      */
-    private fun showQuickEntry(existing: Purchase?) {
+    private fun showQuickEntry(existing: Purchase?, prefill: FlightTextParser.Extracted? = null) {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_quick_entry, null)
 
         val personGroup = view.findViewById<ChipGroup>(R.id.quickPersonGroup)
@@ -551,6 +581,10 @@ class MainActivity : AppCompatActivity() {
         val suggestScroll = view.findViewById<HorizontalScrollView>(R.id.quickSuggestScroll)
         val suggestGroup = view.findViewById<ChipGroup>(R.id.quickSuggestGroup)
         val btnThumb = view.findViewById<MaterialButton>(R.id.quickThumbButton)
+        val editTerminal = view.findViewById<EditText>(R.id.quickTerminal)
+        val btnFlightLookup = view.findViewById<MaterialButton>(R.id.quickFlightLookup)
+        val flightMemoryScroll = view.findViewById<HorizontalScrollView>(R.id.quickFlightMemoryScroll)
+        val flightMemoryGroup = view.findViewById<ChipGroup>(R.id.quickFlightMemoryGroup)
 
         val last = QuickPrefs.load(this)
 
@@ -622,11 +656,12 @@ class MainActivity : AppCompatActivity() {
         }
         renderChannelChips()
 
-        // ---- 기존 값 채우기 ----
+        // ---- 기존 값 채우기 / v1.37 OCR 항공권 정보 미리 채우기 ----
         if (existing != null) {
             editDate.setText(existing.pickupDate)
             editTime.setText(existing.departureTime)
             editFlight.setText(existing.flightNo)
+            editTerminal.setText(existing.terminal)
             editName.setText(existing.name)
             editVoucher.setText(existing.voucherNo)
             editStatus.setText(existing.status)
@@ -640,6 +675,13 @@ class MainActivity : AppCompatActivity() {
         } else {
             editStatus.setText("주문완료")
             editPurchaseDate.setText(LocalDate.now().toString())
+            if (prefill != null) {
+                // v1.37: 항공권·e티켓·예약 문자에서 읽은 출국 정보를 폼에 미리 채운다
+                if (prefill.date.isNotBlank()) editDate.setText(prefill.date)
+                if (prefill.time.isNotBlank()) editTime.setText(prefill.time)
+                if (prefill.flight.isNotBlank()) editFlight.setText(prefill.flight)
+                if (prefill.terminalMemo().isNotBlank()) editTerminal.setText(prefill.terminalMemo())
+            }
         }
 
         // ---- v1.36: 상품명 최근 입력·이전 품목 자동완성 제안 ----
@@ -709,6 +751,85 @@ class MainActivity : AppCompatActivity() {
         editDate.addTextChangedListener(clearOnEdit())
         editTime.addTextChangedListener(clearOnEdit())
         editFlight.addTextChangedListener(clearOnEdit())
+
+        // ---- v1.37: 편명 조회 (탭: 네이버 운항정보 · 길게 누르기: 구글 항공편) ----
+        fun lookupFlight(google: Boolean) {
+            val flight = FlightLookup.normalizeFlight(editFlight.text.toString())
+            if (flight.isBlank()) {
+                toast("편명을 먼저 입력해 주세요")
+                return
+            }
+            val date = editDate.text.toString()
+            openFlightUrl(if (google) FlightLookup.googleUrl(flight, date) else FlightLookup.naverUrl(flight, date))
+        }
+        btnFlightLookup.setOnClickListener { lookupFlight(false) }
+        btnFlightLookup.setOnLongClickListener { lookupFlight(true); true }
+
+        // ---- v1.37: 이전에 입력한 편명→출발시간·터미널 추천 칩 ("이전 기록: 10:15 · T2 적용") ----
+        var applyingFlightMemory = false
+        var autoFilledFlight = ""
+        fun renderFlightMemory(autoFill: Boolean) {
+            flightMemoryGroup.removeAllViews()
+            val entry = FlightMemory.lookup(FlightMemoryPrefs.load(this), editFlight.text.toString())
+            if (entry == null) {
+                flightMemoryScroll.visibility = View.GONE
+                return
+            }
+            var curTime = editTime.text.toString().trim()
+            var curTerm = editTerminal.text.toString().trim()
+            if (autoFill) {
+                // 빈 칸일 때만 자동으로 채운다 — 사용자가 직접 입력한 시간·터미널은 몰래 덮어쓰지 않는다
+                val (nt, nterm) = FlightMemory.apply(curTime, curTerm, entry, explicit = false)
+                if (nt != curTime || nterm != curTerm) {
+                    applyingFlightMemory = true
+                    if (nt != curTime) editTime.setText(nt)
+                    if (nterm != curTerm) editTerminal.setText(nterm)
+                    applyingFlightMemory = false
+                    curTime = editTime.text.toString().trim()
+                    curTerm = editTerminal.text.toString().trim()
+                    autoFilledFlight = entry.flight
+                }
+            }
+            val sameTime = entry.time.isBlank() || curTime == entry.time
+            val sameTerm = entry.terminal.isBlank() || curTerm == entry.terminal
+            val label = FlightMemory.suggestionLabel(entry)
+            // 방금 빈 칸을 기억 값으로 채웠을 때는 적용 표시칩을 남기고, 이미 같은 값이면 숨긴다
+            if (label.isBlank() || (sameTime && sameTerm && autoFilledFlight != entry.flight)) {
+                flightMemoryScroll.visibility = View.GONE
+                return
+            }
+            val chip = Chip(this, null, R.style.Chip_Text).apply {
+                text = label
+                isCheckable = false
+                setOnClickListener {
+                    // 추천 칩을 직접 누르면 기억 값으로 채운다 (이미 입력한 값도 명시적으로 대체)
+                    val (nt, nterm) = FlightMemory.apply(
+                        editTime.text.toString().trim(), editTerminal.text.toString().trim(), entry, explicit = true
+                    )
+                    applyingFlightMemory = true
+                    if (nt.isNotBlank()) editTime.setText(nt)
+                    if (nterm.isNotBlank()) editTerminal.setText(nterm)
+                    applyingFlightMemory = false
+                    FlightMemoryPrefs.remember(this@MainActivity, entry.flight, nt, nterm)
+                    toast("이전 기록을 적용했습니다")
+                }
+            }
+            flightMemoryGroup.addView(chip)
+            flightMemoryScroll.visibility = View.VISIBLE
+        }
+        editFlight.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { if (!applyingFlightMemory) renderFlightMemory(true) }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        val refreshFlightMemory = object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { if (!applyingFlightMemory) renderFlightMemory(false) }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        }
+        editTime.addTextChangedListener(refreshFlightMemory)
+        editTerminal.addTextChangedListener(refreshFlightMemory)
+        renderFlightMemory(true)
 
         // ---- 수량 스텝퍼 ----
         var qty = existing?.quantity?.coerceAtLeast(1) ?: 1
@@ -802,6 +923,7 @@ class MainActivity : AppCompatActivity() {
             pickupDate = editDate.text.toString(),
             departureTime = editTime.text.toString(),
             flightNo = editFlight.text.toString(),
+            terminal = editTerminal.text.toString(),
             quantity = qty,
             amount = editAmount.text.toString().replace(",", "").trim().toDoubleOrNull() ?: 0.0,
             currency = currency,
@@ -828,6 +950,7 @@ class MainActivity : AppCompatActivity() {
                     channel = if (channel in QuickEntry.channels && (channelTouched || existing == null)) channel else prev.channel
                 )
             )
+            rememberFlight(p)
             saveAndRefresh()
             prefetchThumb(p)
             return p

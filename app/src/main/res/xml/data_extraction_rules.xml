@@ -2,8 +2,11 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="person_sessions.xml" />
+        <!-- v1.37: 편명→출발시간·터미널 로컬 기억은 기기 전용(백업 제외) -->
+        <exclude domain="sharedpref" path="flight_memory.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="person_sessions.xml" />
+        <exclude domain="sharedpref" path="flight_memory.xml" />
     </device-transfer>
 </data-extraction-rules>
