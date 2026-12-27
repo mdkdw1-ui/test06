@@ -245,6 +245,34 @@
             android:textColor="@color/text_muted"
             android:textSize="10sp" />
 
+        <!-- v1.39: 날짜+편명 자동 조회 상태 한 줄 (⏳ 조회 중 / ✓ 예정 시각 · 출처 · 조회 시각 / 결과 없음) -->
+        <TextView
+            android:id="@+id/quickFlightAutoStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:lineSpacingExtra="1dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <!-- v1.39: 같은 편명에 노선 후보가 여러 개일 때 고르는 칩 -->
+        <HorizontalScrollView
+            android:id="@+id/quickFlightAutoCandidateScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:clipToPadding="false"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/quickFlightAutoCandidateGroup"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:singleLine="true" />
+        </HorizontalScrollView>
+
         <!-- v1.37: 이전에 입력한 편명→출발시간·터미널 추천 칩 ("이전 기록: 10:15 · T2 적용") -->
         <HorizontalScrollView
             android:id="@+id/quickFlightMemoryScroll"

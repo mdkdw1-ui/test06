@@ -11,6 +11,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
@@ -42,6 +44,8 @@ import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 class MainActivity : AppCompatActivity() {
 
@@ -585,6 +589,10 @@ class MainActivity : AppCompatActivity() {
         val btnFlightLookup = view.findViewById<MaterialButton>(R.id.quickFlightLookup)
         val flightMemoryScroll = view.findViewById<HorizontalScrollView>(R.id.quickFlightMemoryScroll)
         val flightMemoryGroup = view.findViewById<ChipGroup>(R.id.quickFlightMemoryGroup)
+        // v1.39: 자동 조회 상태 한 줄 + 노선 후보 칩
+        val autoStatus = view.findViewById<TextView>(R.id.quickFlightAutoStatus)
+        val autoCandidateScroll = view.findViewById<HorizontalScrollView>(R.id.quickFlightAutoCandidateScroll)
+        val autoCandidateGroup = view.findViewById<ChipGroup>(R.id.quickFlightAutoCandidateGroup)
 
         val last = QuickPrefs.load(this)
 
@@ -684,6 +692,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // ---- v1.39: 자동 조회 값의 출처 추적 ----
+        // 칸 소유권: EMPTY(빈 칸) / AUTO(자동으로 채움) / USER(사용자가 직접 입력·수정 → 고정).
+        // OCR·기존 저장값처럼 이미 들어 있던 값은 USER로 두어 자동 조회가 덮어쓰지 않는다.
+        var timeOwner = FlightAutoLookup.ownerAfterUserEdit(editTime.text.toString())
+        var terminalOwner = FlightAutoLookup.ownerAfterUserEdit(editTerminal.text.toString())
+        // 프로그램이 setText 하는 동안에는 사용자 입력으로 보지 않는다.
+        var programmaticFieldEdit = false
+
         // ---- v1.36: 상품명 최근 입력·이전 품목 자동완성 제안 ----
         fun renderNameSuggestions() {
             suggestGroup.removeAllViews()
@@ -782,8 +798,16 @@ class MainActivity : AppCompatActivity() {
                 val (nt, nterm) = FlightMemory.apply(curTime, curTerm, entry, explicit = false)
                 if (nt != curTime || nterm != curTerm) {
                     applyingFlightMemory = true
-                    if (nt != curTime) editTime.setText(nt)
-                    if (nterm != curTerm) editTerminal.setText(nterm)
+                    programmaticFieldEdit = true
+                    if (nt != curTime) {
+                        editTime.setText(nt)
+                        timeOwner = FlightAutoLookup.FieldOwner.AUTO
+                    }
+                    if (nterm != curTerm) {
+                        editTerminal.setText(nterm)
+                        terminalOwner = FlightAutoLookup.FieldOwner.AUTO
+                    }
+                    programmaticFieldEdit = false
                     applyingFlightMemory = false
                     curTime = editTime.text.toString().trim()
                     curTerm = editTerminal.text.toString().trim()
@@ -807,8 +831,16 @@ class MainActivity : AppCompatActivity() {
                         editTime.text.toString().trim(), editTerminal.text.toString().trim(), entry, explicit = true
                     )
                     applyingFlightMemory = true
-                    if (nt.isNotBlank()) editTime.setText(nt)
-                    if (nterm.isNotBlank()) editTerminal.setText(nterm)
+                    programmaticFieldEdit = true
+                    if (nt.isNotBlank()) {
+                        editTime.setText(nt)
+                        timeOwner = FlightAutoLookup.FieldOwner.USER
+                    }
+                    if (nterm.isNotBlank()) {
+                        editTerminal.setText(nterm)
+                        terminalOwner = FlightAutoLookup.FieldOwner.USER
+                    }
+                    programmaticFieldEdit = false
                     applyingFlightMemory = false
                     FlightMemoryPrefs.remember(this@MainActivity, entry.flight, nt, nterm)
                     toast("이전 기록을 적용했습니다")
@@ -830,6 +862,182 @@ class MainActivity : AppCompatActivity() {
         editTime.addTextChangedListener(refreshFlightMemory)
         editTerminal.addTextChangedListener(refreshFlightMemory)
         renderFlightMemory(true)
+
+        // ---- v1.39: 날짜+편명 자동 조회 (800ms 디바운스 · 빈 칸만 자동 입력 · 사용자 수정값 고정) ----
+        val autoHandler = Handler(Looper.getMainLooper())
+        val autoExecutor = Executors.newSingleThreadExecutor()
+        var autoSeq = 0
+        var autoFuture: Future<*>? = null
+        var currentAuto: FlightAutoResult? = null
+        var currentAutoClock = ""
+        var autoClickable = false
+        var dialogClosed = false
+
+        fun setAutoStatus(text: String?, clickToApply: Boolean) {
+            autoClickable = clickToApply
+            if (text.isNullOrBlank()) {
+                autoStatus.visibility = View.GONE
+                autoStatus.text = ""
+                autoStatus.isClickable = false
+                return
+            }
+            autoStatus.visibility = View.VISIBLE
+            autoStatus.text = text
+            autoStatus.isClickable = clickToApply
+            autoStatus.setTextColor(getColor(if (clickToApply) R.color.pink_soft else R.color.text_secondary))
+        }
+
+        fun clearAutoCandidates() {
+            autoCandidateGroup.removeAllViews()
+            autoCandidateScroll.visibility = View.GONE
+        }
+
+        fun applyAutoResult(result: FlightAutoResult, explicit: Boolean, clock: String) {
+            val curT = editTime.text.toString()
+            val curTerm = editTerminal.text.toString()
+            val owners = FlightAutoLookup.AutoFields(timeOwner, terminalOwner)
+            val fill = FlightAutoLookup.apply(curT, curTerm, owners, result, explicit)
+            if (fill.time != curT || fill.terminal != curTerm) {
+                applyingFlightMemory = true
+                programmaticFieldEdit = true
+                if (fill.time != curT) editTime.setText(fill.time)
+                if (fill.terminal != curTerm) editTerminal.setText(fill.terminal)
+                programmaticFieldEdit = false
+                applyingFlightMemory = false
+            }
+            timeOwner = fill.owners.time
+            terminalOwner = fill.owners.terminal
+            currentAuto = result
+            currentAutoClock = clock
+            setAutoStatus(FlightAutoLookup.statusFound(result, fill, clock), fill.suggestion)
+        }
+
+        fun showAutoCandidates(list: List<FlightAutoResult>, clock: String) {
+            clearAutoCandidates()
+            for (r in list) {
+                val label = r.routeLabel()
+                val chip = makeQuickChip(label, false) {
+                    applyAutoResult(r, explicit = true, clock = clock)
+                    for (i in 0 until autoCandidateGroup.childCount) {
+                        val c = autoCandidateGroup.getChildAt(i) as? Chip
+                        c?.isChecked = c?.text?.toString() == label
+                    }
+                }
+                autoCandidateGroup.addView(chip)
+            }
+            autoCandidateScroll.visibility = View.VISIBLE
+        }
+
+        var startAutoLookup: () -> Unit = {}
+        val autoRunnable = Runnable { startAutoLookup() }
+        var lastAutoKey = ""
+
+        fun scheduleAutoLookup() {
+            autoHandler.removeCallbacks(autoRunnable)
+            autoSeq++
+            autoFuture?.cancel(true)
+            val date = editDate.text.toString()
+            val flight = editFlight.text.toString()
+            val key = FlightLookup.normalizeFlight(flight) + "|" + FlightLookup.normalizeDate(date)
+            if (key != lastAutoKey) {
+                // 다른 날짜·편명으로 바뀌었으면 결과는 더 이상 유효하지 않다
+                lastAutoKey = key
+                currentAuto = null
+                clearAutoCandidates()
+                setAutoStatus(null, false)
+            }
+            if (!FlightAutoLookup.isReady(date, flight)) {
+                currentAuto = null
+                clearAutoCandidates()
+                setAutoStatus(null, false)
+                return
+            }
+            autoHandler.postDelayed(autoRunnable, FlightAutoLookup.DEBOUNCE_MS)
+        }
+
+        startAutoLookup = {
+            val flight = FlightLookup.normalizeFlight(editFlight.text.toString())
+            val date = FlightLookup.normalizeDate(editDate.text.toString())
+            if (FlightAutoLookup.isReady(date, flight) && !dialogClosed) {
+                autoSeq++
+                val seq = autoSeq
+                setAutoStatus(FlightAutoLookup.statusLoading(flight), false)
+                autoFuture = autoExecutor.submit {
+                    val outcome = try {
+                        FlightAutoLookupClient.lookup(this@MainActivity, flight, date, LocalDate.now())
+                    } catch (e: Exception) {
+                        FlightLookupOutcome()
+                    }
+                    autoHandler.post {
+                        if (dialogClosed || seq != autoSeq) return@post
+                        val clock = FlightAutoLookup.clockLabel()
+                        when {
+                            outcome.isEmpty -> {
+                                currentAuto = null
+                                clearAutoCandidates()
+                                setAutoStatus(FlightAutoLookup.statusNotFound(), false)
+                            }
+                            outcome.ambiguous -> {
+                                currentAuto = null
+                                showAutoCandidates(outcome.candidates, clock)
+                                setAutoStatus(FlightAutoLookup.statusCandidates(outcome, clock), false)
+                            }
+                            else -> {
+                                clearAutoCandidates()
+                                applyAutoResult(outcome.candidates[0], explicit = false, clock = clock)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 사용자가 시간·터미널을 직접 고치면 그 칸을 USER(고정)로 바꾸고, 조회 결과가 있으면
+        // 안내 문구만 다시 계산한다(덮어쓰지 않고 '탭하면 적용' 제안).
+        fun refreshAutoStatusForUserEdit() {
+            val r = currentAuto ?: return
+            val owners = FlightAutoLookup.AutoFields(timeOwner, terminalOwner)
+            val fill = FlightAutoLookup.apply(
+                editTime.text.toString(), editTerminal.text.toString(), owners, r, explicit = false
+            )
+            setAutoStatus(FlightAutoLookup.statusFound(r, fill, currentAutoClock), fill.suggestion)
+        }
+        editTime.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                if (!programmaticFieldEdit) {
+                    timeOwner = FlightAutoLookup.ownerAfterUserEdit(s?.toString() ?: "")
+                    refreshAutoStatusForUserEdit()
+                }
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        editTerminal.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                if (!programmaticFieldEdit) {
+                    terminalOwner = FlightAutoLookup.ownerAfterUserEdit(s?.toString() ?: "")
+                    refreshAutoStatusForUserEdit()
+                }
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        autoStatus.setOnClickListener {
+            if (!autoClickable) return@setOnClickListener
+            val r = currentAuto
+            if (r != null) {
+                applyAutoResult(r, explicit = true, clock = currentAutoClock)
+                toast("조회 결과를 적용했습니다")
+            }
+        }
+        val autoInputWatcher = object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { scheduleAutoLookup() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        }
+        editDate.addTextChangedListener(autoInputWatcher)
+        editFlight.addTextChangedListener(autoInputWatcher)
+        scheduleAutoLookup()
 
         // ---- 수량 스텝퍼 ----
         var qty = existing?.quantity?.coerceAtLeast(1) ?: 1
@@ -1008,6 +1216,13 @@ class MainActivity : AppCompatActivity() {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         )
+        dialog.setOnDismissListener {
+            dialogClosed = true
+            autoHandler.removeCallbacks(autoRunnable)
+            autoSeq++
+            autoFuture?.cancel(true)
+            autoExecutor.shutdownNow()
+        }
         dialog.show()
         if (existing == null) editName.requestFocus()
     }
