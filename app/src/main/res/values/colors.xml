@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="navy_bg">#0D0B18</color>
-    <color name="navy_bg2">#141326</color>
     <color name="surface">#181A2F</color>
     <color name="surface_light">#23253F</color>
     <color name="stroke">#33345A</color>
@@ -10,15 +9,12 @@
     <!-- v1.36: 핑크 블링 아이콘과 맞추는 로즈 핑크 포인트 -->
     <color name="pink">#F472B6</color>
     <color name="pink_bright">#FFA6D2</color>
-    <color name="pink_deep">#B4186A</color>
     <color name="pink_soft">#FFD6E9</color>
-    <color name="pink_surface">#2B1636</color>
     <color name="pink_stroke">#7A3A6A</color>
     <color name="on_pink">#2B0A1E</color>
     <color name="text_primary">#F5F7FB</color>
     <color name="text_secondary">#A9B8D0</color>
     <color name="text_muted">#7C8DA8</color>
-    <color name="ok_green">#4ADE80</color>
     <color name="warn_amber">#FBBF24</color>
     <color name="danger_red">#F87171</color>
     <color name="info_blue">#93C5FD</color>

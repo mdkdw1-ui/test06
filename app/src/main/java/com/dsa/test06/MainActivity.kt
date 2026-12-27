@@ -2,7 +2,6 @@ package com.dsa.test06
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -32,6 +31,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.work.WorkManager
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
@@ -276,7 +276,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPeopleSettings() {
         val working = Profiles.loadProfiles(this).toMutableList()
         val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(8))
         }
         val countLabel = TextView(this).apply { textSize = 16f }
         val rowsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -432,8 +432,8 @@ class MainActivity : AppCompatActivity() {
 
         RateRepo.fetch { refresh() }
         refresh()
-        // v1.35: 면세점 자동 연동 완전 중단 — 예전 버전이 예약해 둔 작업도 취소
-        AutoSync.disable(this)
+        // v1.40: v1.35에서 중단한 면세점 자동 연동의 옛 예약 작업을 취소한다(남은 WorkManager 작업 정리).
+        cancelLegacyAutoSync()
         PickupReminder.scheduleDaily(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -442,6 +442,13 @@ class MainActivity : AppCompatActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         }
         PickupReminder.checkAndNotify(this, force = false)
+    }
+
+    /** v1.40: 예전 자동 연동(WorkManager)이 남긴 예약 작업을 취소한다. v1.35에서 기능은 이미 제거됐고 작업 이름만 정리한다. */
+    private fun cancelLegacyAutoSync() {
+        try {
+            WorkManager.getInstance(applicationContext).cancelUniqueWork("daily_dutyfree_sync")
+        } catch (e: Exception) { }
     }
 
     private fun currentPerson(): String =
@@ -550,6 +557,8 @@ class MainActivity : AppCompatActivity() {
      *  - 저장 & 하나 더: 사람·면세점·구분·출국 정보 유지, 상품명·교환권·금액만 비우고 수량 1
      *  - 기존 항목 수정도 같은 폼을 재사용한다.
      */
+    // SOFT_INPUT_ADJUST_RESIZE 는 API 30+에서 deprecated 표시만 되고, 이 다이얼로그의 키보드 회피 동작은 그대로 필요하다.
+    @Suppress("DEPRECATION")
     private fun showQuickEntry(existing: Purchase?, prefill: FlightTextParser.Extracted? = null) {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_quick_entry, null)
 
@@ -1289,7 +1298,6 @@ class MainActivity : AppCompatActivity() {
                         .any { it.lowercase().contains(query) } ||
                     PurchaseStats.storeLabel(PurchaseStats.storeKeyOf(p.store)).lowercase().contains(query))
         }
-        val today = LocalDate.now().toString()
         return PurchaseStats.sortForMode(list, sortMode)
     }
 
@@ -1677,7 +1685,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showOracleSettings() {
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8)
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(8))
         }
         val info = TextView(this).apply {
             text = "비워두면 기기에만 저장합니다. 입력한 면세품 기록만 본인 서버로 백업·복원합니다."

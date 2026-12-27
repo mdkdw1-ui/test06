@@ -1,3 +1,7 @@
+// v1.40: 검증된 v1.38 다운로드 흐름을 그대로 유지하기 위해 ProgressDialog(플랫폼 deprecated)를 쓴다.
+// 동작 변경 없이 컴파일 경고만 정리한다.
+@file:Suppress("DEPRECATION")
+
 package com.dsa.test06
 
 import android.app.Activity

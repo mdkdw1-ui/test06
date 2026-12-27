@@ -26,7 +26,7 @@ object Profiles {
                 if (list.isNotEmpty()) return list
             } catch (e: Exception) { }
         }
-        // 구버전(이름 배열) 이전: 고정 id를 부여해 사람별 로그인 세션이 이름 변경에도 유지되게 한다
+        // 구버전(이름 배열) 이전: 고정 id를 부여해 이름 변경에도 같은 사람으로 이어지게 한다
         val legacy = prefs.getString("names", null)
         val names = try {
             if (legacy == null) defaults else {
@@ -66,11 +66,6 @@ object Profiles {
 
     fun setSelected(context: Context, name: String) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("selected", name).apply()
-    }
-
-    fun profileForName(context: Context, name: String): Profile {
-        val list = loadProfiles(context)
-        return list.firstOrNull { it.name == name } ?: list.first()
     }
 
     fun newProfile(name: String): Profile = Profile(UUID.randomUUID().toString(), name)

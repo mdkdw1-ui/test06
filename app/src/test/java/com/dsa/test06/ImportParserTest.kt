@@ -163,10 +163,6 @@ SSGDF서비스 마이픽 ${'$'}1.00
         assertFalse(ImportParser.isJunkItem(real))
         assertTrue(ImportParser.isStoredJunk(Purchase(name = "SSGDF서비스 - 마이픽", priceUsd = 1.0)))
         assertFalse(ImportParser.isStoredJunk(real))
-        // 화면 읽기 JS에도 배너·마이픽 제외 규칙이 들어 있어야 한다
-        val js = OrderTabs.readPageJs()
-        assertTrue(js.contains("마이픽"))
-        assertTrue(js.contains("출석체크"))
     }
 
     @Test
@@ -319,7 +315,7 @@ ORDERMETA: 주문번호 2026122400222 | 주문완료
     //   li.frmSel > .info > em.date / .prodFlag .flag.branch / strong.name /
     //   ul.stateList(li>strong.tit=교환권번호→.dateInfo, strong.tit=출국정보→b[aria-label=출국일|출국시간|편명],
     //                li>strong.tit=주문상태→span.state) / .priceArea em.dollar, em.won
-    // readPageJs가 이 구조에서 뽑아 보내는 ===ITEM=== 블록과 같은 모양으로 만든다.
+    // 상품 카드 구조에서 뽑아낸 ===ITEM=== 블록과 같은 모양으로 만든다.
     private fun ssgOffBlock(
         date: String, branch: String, name: String, voucher: String,
         depDate: String, depTime: String, flight: String, status: String,
@@ -343,48 +339,6 @@ $krw
     private val ssgStatusFilterLine =
         "전체 주문완료 상품준비중 상품이동중 인도장도착 인도완료 상품미인도 미인도반입 " +
             "취소접수 취소처리중 취소완료 주문취소 결제실패"
-
-    // 2026-12-25 03:00 KST 실측 신세계면세점 오프라인 지점(initMyOffOrderList) 주문 카드 HTML.
-    // (인도완료·취소완료 카드도 같은 li.frmSel 구조에 상태·값만 다르다)
-    private val ssgOffHtmlSample = """
-<li class="frmSel frmSmall">
-  <div class="con"><div class="info">
-    <div class="checkBoxArea">
-      <input type="checkbox" data-bill_no="0526122216700002" name="checkprod" id="202702151605MU268052612221670002">
-      <label for="202702151605MU268052612221670002">선택</label>
-    </div>
-    <em class="date">2026.12.22</em>
-    <span class="prodFlag"><span class="flag branch branch1">명동점</span></span>
-    <strong class="name">알로에99%촉촉수딩젤2</strong>
-    <ul class="stateList">
-      <li><strong class="tit">교환권번호</strong><span class="dateInfo" role="text">0526122216700002</span></li>
-      <li><strong class="tit">출국정보</strong><span class="dateInfo" role="text">
-        <b aria-label="출국일">2027.02.15 </b><b aria-label="출국시간">16:05</b><b aria-label="편명">MU268</b>
-      </span></li>
-      <li><strong class="tit">주문상태</strong><span class="state state_B">주문완료</span></li>
-    </ul>
-    <div class="priceArea"><div class="priceDetaileArea">
-      <em class="dollar" aria-label="USD">${'$'}2</em><em class="won" aria-label="KRW" role="text">2,681<b>원</b></em>
-    </div></div>
-  </div></div>
-</li>
-""".trimIndent()
-
-    @Test
-    fun readPageJsSelectorsCoverRealOfflineCardHtml() {
-        val js = OrderTabs.readPageJs()
-        // 실측 HTML의 카드 컨테이너·필드 클래스가 readPageJs 셀렉터에 그대로 들어 있어야 한다
-        listOf("li.frmSel", "strong.name", "em.date", ".prodFlag .flag.branch",
-            ".stateList", "strong.tit", ".dateInfo", "b[aria-label]", "출국일", "출국시간", "편명",
-            "span.state", ".stateList .state", "em.dollar", "em.won", "data-bill_no").forEach {
-            assertTrue("실측 HTML 필드 '$it' 가 readPageJs 셀렉터에 없음", js.contains(it))
-        }
-        listOf("frmSel", "data-bill_no", "em class=\"date\"", "flag branch", "strong class=\"name\"",
-            "stateList", "dateInfo", "aria-label=\"출국일\"", "aria-label=\"출국시간\"", "aria-label=\"편명\"",
-            "state state_B", "priceArea", "em class=\"dollar\"", "em class=\"won\"").forEach {
-            assertTrue("실측 HTML 샘플에 '$it' 없음", ssgOffHtmlSample.contains(it))
-        }
-    }
 
     @Test
     fun shinsegaeOfflineFiveCardsFromRealDomAreParsed() {
@@ -578,14 +532,6 @@ ${'$'}2
         assertEquals("명동점", list[0].location)
     }
 
-    @Test
-    fun readPageJsGuardsAgainstButtonTextNamesAndCountsOnlyValidOrders() {
-        val js = OrderTabs.readPageJs()
-        listOf("uiTextRe", "nScore", "pScore", "vScore", "stateLiText", "b[aria-label],[aria-label]", "docImgs").forEach {
-            assertTrue("readPageJs 에 '$it' 없음", js.contains(it))
-        }
-    }
-
     // ---- v1.24: 이미지 상대경로·상품링크 해석 ----
 
     @Test
@@ -645,7 +591,7 @@ ${'$'}2
         val text = blocks.joinToString("\n") + "\n===FULL===\n" + ssgStatusFilterLine
         val items = ImportParser.parse(text, "신세계면세점", "오프라인", forceChannel = true)
         assertEquals(12, items.size)
-        assertEquals(12, OrderTabs.validCount(items))
+        assertEquals(12, items.count { !ImportParser.isJunkItem(it) && ImportParser.isValidOrder(it) })
         assertEquals(3, items.count { it.status == "주문완료" })
         assertEquals(8, items.count { it.status == "인도완료" })
         assertEquals(1, items.count { it.status == "취소완료" })
@@ -656,7 +602,7 @@ ${'$'}2
 
     @Test
     fun lotteAccordionHiddenDetailGivesValidOrderWithNamePriceVoucher() {
-        // readPageJs 가 dl(dt+숨은 dd)을 한 카드로 합쳐 만든 ===ITEM=== 블록과 같은 모양
+        // dl(dt+숨은 dd)을 한 카드로 합친 ===ITEM=== 블록과 같은 모양
         val block = """
 ===ITEM===
 NAMEHINT: [설화수] 윤조에센스 90ml
@@ -685,7 +631,7 @@ ${'$'}140.00
         val items = ImportParser.parse(block, "롯데면세점", channelHint = "온라인", forceChannel = true)
         assertEquals(1, items.size)
         val p = items[0]
-        assertEquals(1, OrderTabs.validCount(items))
+        assertEquals(1, items.count { !ImportParser.isJunkItem(it) && ImportParser.isValidOrder(it) })
         assertEquals("롯데면세점", p.store)
         assertEquals("온라인", p.channel)
         assertEquals("설화수", p.brand)
@@ -769,14 +715,12 @@ ORDERMETA: 주문번호 2609650000000000
 """.trimIndent()
         val items = ImportParser.parse(payload, "롯데면세점", channelHint = "온라인", forceChannel = true)
         assertEquals(2, items.size)
-        assertEquals(2, OrderTabs.validCount(items))
+        assertEquals(2, items.count { !ImportParser.isJunkItem(it) && ImportParser.isValidOrder(it) })
         assertEquals("롯데면세점 주문 #2609650000000001 (인도완료)", items[0].name)
         assertEquals("2609650000000001", items[0].orderNo)
         assertEquals("인도완료", items[0].status)
         assertEquals("롯데면세점 주문 #2609650000000002 (취소완료)", items[1].name)
         assertEquals("취소완료", items[1].status)
-        // 유효 주문으로 보존되므로 탈락 진단이 붙지 않는다
-        assertEquals("", OrderTabs.dropDiag(items))
     }
 
     @Test

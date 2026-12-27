@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
+        <!-- v1.40: 옛 면세점 자동 연동 시절의 세션 저장소(제거됐지만 백업 제외 유지) -->
         <exclude domain="sharedpref" path="person_sessions.xml" />
         <!-- v1.37: 편명→출발시간·터미널 로컬 기억은 기기 전용(백업 제외) -->
         <exclude domain="sharedpref" path="flight_memory.xml" />

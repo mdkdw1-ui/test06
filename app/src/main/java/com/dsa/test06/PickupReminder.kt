@@ -69,7 +69,7 @@ object PickupReminder {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val n = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_stat_pickup)
                 .setContentTitle(title)
                 .setContentText(body.lines().firstOrNull() ?: body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
