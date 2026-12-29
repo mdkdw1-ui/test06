@@ -378,6 +378,7 @@ class MainActivity : AppCompatActivity() {
                     departureFilter = ""
                     refresh(); true
                 }
+                R.id.action_share -> { shareChecklist(); true }
                 R.id.action_oracle -> { showOracleSettings(); true }
                 R.id.action_remind_test -> { PickupReminder.checkAndNotify(this, force = true); toast("D-3 알림을 확인했습니다"); true }
                 R.id.action_update -> { checkUpdate(); true }
@@ -505,6 +506,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    /** v1.41: 지금 보고 있는 사람의 챙길(미수령) 면세품을 체크리스트 문구로 공유한다. */
+    private fun shareChecklist() {
+        val who = if (selectedPerson.isBlank()) "전체" else selectedPerson
+        val text = PickupShare.checklist(purchases, who, LocalDate.now())
+        if (text.isBlank()) {
+            toast("공유할 미수령 면세품이 없습니다")
+            return
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, PickupShare.shareTitle(who))
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try {
+            startActivity(Intent.createChooser(send, "챙길 목록 공유"))
+        } catch (e: Exception) {
+            // 공유 시트를 못 여는 기기에서는 클립보드로라도 복사해 둔다
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("HJ 면세품 수령 체크리스트", text))
+            toast("챙길 목록을 클립보드에 복사했습니다")
+        }
+    }
 
     private fun saveAndRefresh() {
         PurchaseStore.save(this, purchases)
