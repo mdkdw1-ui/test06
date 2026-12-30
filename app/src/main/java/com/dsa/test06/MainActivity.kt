@@ -82,6 +82,21 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) importBackup(uri)
     }
 
+    /** v1.42: 표(스프레드시트)로 내보내기 — UTF-8 BOM CSV 파일로 저장. */
+    private val csvExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val csv = PurchaseCsv.build(purchases)
+                contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray(Charsets.UTF_8)) }
+                snack("CSV 내보내기 완료 — " + purchases.size + "건")
+            } catch (e: Exception) {
+                toast("CSV 내보내기 실패")
+            }
+        }
+    }
+
     /** v1.36: 백업 가져오기 — 합치기(기본) / 덮어쓰기(되돌리기 가능) 선택. */
     private fun importBackup(uri: Uri) {
         val loaded = try {
@@ -372,6 +387,11 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_receipt -> { showReceiptMenu(); true }
                 R.id.action_people -> { showPeopleSettings(); true }
                 R.id.action_export -> { exportLauncher.launch(BackupMerge.exportFileName(LocalDate.now())); true }
+                R.id.action_export_csv -> {
+                    if (purchases.isEmpty()) toast("내보낼 면세품이 없습니다")
+                    else csvExportLauncher.launch(PurchaseCsv.fileName(LocalDate.now()))
+                    true
+                }
                 R.id.action_import -> { importLauncher.launch(arrayOf("application/json", "text/plain")); true }
                 R.id.action_received -> {
                     statusFilter = if (statusFilter == "pending") "history" else "pending"

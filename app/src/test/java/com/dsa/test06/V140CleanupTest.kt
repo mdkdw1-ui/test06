@@ -208,8 +208,8 @@ class V140CleanupTest {
         assertTrue(readme.contains("수기") && readme.contains("영수증"))
 
         val build = repoFile("app/build.gradle.kts").readText()
-        assertTrue(build.contains("versionCode = 141"))
-        assertTrue(build.contains("versionName = \"1.41\""))
+        assertTrue(build.contains("versionCode = 142"))
+        assertTrue(build.contains("versionName = \"1.42\""))
     }
 
     @Test

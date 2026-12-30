@@ -4,6 +4,7 @@
     <item android:id="@+id/action_receipt" android:title="영수증으로 넣기" app:showAsAction="never"/>
     <item android:id="@+id/action_people" android:title="인원·이름 설정" app:showAsAction="never"/>
     <item android:id="@+id/action_export" android:title="내보내기" app:showAsAction="never"/>
+    <item android:id="@+id/action_export_csv" android:title="표로 내보내기 (CSV)" app:showAsAction="never"/>
     <item android:id="@+id/action_import" android:title="가져오기" app:showAsAction="never"/>
     <item android:id="@+id/action_share" android:title="챙길 목록 공유" app:showAsAction="never"/>
     <item android:id="@+id/action_received" android:title="수령완료 보기" app:showAsAction="never"/>
